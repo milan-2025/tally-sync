@@ -1,0 +1,118 @@
+/**
+ * Shared types used by both the connector (apps/connector) and the web app
+ * (apps/web). Keeping them here means a change to a DTO breaks the build on
+ * both sides at once, so the wire format can never silently drift.
+ */
+
+/** Entity types the connector can sync. */
+export type EntityType = "ledger" | "voucher";
+
+/** A Tally company as reported by "List of Companies". Identified by GUID. */
+export interface CompanyDTO {
+  guid: string;
+  name: string;
+  startingFrom?: string;
+}
+
+/** A ledger master with its balances. `alterId` drives delta sync. */
+export interface LedgerDTO {
+  tallyGuid: string;
+  name: string;
+  parent: string;
+  closingBalance: number;
+  openingBalance: number;
+  alterId: number;
+}
+
+/** A single voucher (Day Book style). `alterId` drives delta sync. */
+export interface VoucherDTO {
+  tallyGuid: string;
+  date: string; // ISO yyyy-mm-dd
+  voucherType: string;
+  voucherNumber: string;
+  partyName: string;
+  amount: number;
+  narration: string;
+  alterId: number;
+}
+
+/** Discriminated union of a batch of records the connector pushes. */
+export type IngestBatch =
+  | { entityType: "ledger"; records: LedgerDTO[] }
+  | { entityType: "voucher"; records: VoucherDTO[] };
+
+/**
+ * The payload POSTed to `/api/ingest`. `tenantId` is a convenience only — the
+ * server always re-derives the org from the authenticated device token and
+ * ignores whatever the body claims.
+ */
+export interface PushPayload {
+  tenantId: string;
+  companyGuid: string;
+  companyName: string;
+  entityType: EntityType;
+  records: LedgerDTO[] | VoucherDTO[];
+  /** Highest AlterID contained in this batch; advances the sync watermark. */
+  maxAlterId: number;
+}
+
+export interface IngestResponse {
+  ok: boolean;
+  upserted: number;
+  modified: number;
+  entityType: EntityType;
+}
+
+/** Shape returned by the ledgers read API. */
+export interface LedgerView {
+  tallyGuid: string;
+  name: string;
+  parent: string;
+  closingBalance: number;
+  openingBalance: number;
+  updatedAt: string;
+}
+
+/** Shape returned by the outstandings read API. */
+export interface OutstandingView {
+  tallyGuid: string;
+  name: string;
+  parent: string;
+  amount: number; // >0 receivable (Dr), <0 payable (Cr)
+  updatedAt: string;
+}
+
+// --- Pairing (Phase 2) ---
+
+/** Connector → POST /api/pairing/redeem */
+export interface RedeemRequest {
+  code: string;
+  label?: string;
+}
+
+/** Response from a successful redeem. The raw token is returned only once. */
+export interface RedeemResponse {
+  deviceToken: string;
+  tenantId: string;
+}
+
+/** Connector → POST /api/companies (report loaded companies). */
+export interface CompaniesReportRequest {
+  companies: CompanyDTO[];
+}
+
+export interface CompaniesReportResponse {
+  activeCompanyGuid: string | null;
+}
+
+/** Overview KPIs for the dashboard home. */
+export interface OverviewSummary {
+  cashAndBank: number;
+  totalReceivables: number;
+  totalPayables: number;
+  ledgerCount: number;
+  voucherCount: number;
+  lastSyncedAt: string | null;
+  topReceivables: OutstandingView[];
+  topPayables: OutstandingView[];
+}

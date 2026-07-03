@@ -1,0 +1,117 @@
+import axios, { AxiosError } from "axios";
+import type {
+  CompanyDTO,
+  CompaniesReportRequest,
+  CompaniesReportResponse,
+  EntityType,
+  IngestResponse,
+  LedgerDTO,
+  VoucherDTO,
+  PushPayload,
+} from "@tally-sync/shared";
+import type { Config } from "./config.js";
+import { logger } from "./logger.js";
+
+/**
+ * Pushes a batch of DTOs to the cloud API. Outbound HTTPS only. Retries with
+ * backoff on transient failure; a 401 means the device token is invalid/revoked
+ * and (in Phase 2) triggers re-pairing.
+ */
+
+export class ReauthRequiredError extends Error {}
+
+export async function pushBatch(
+  cfg: Config,
+  args: {
+    companyGuid: string;
+    companyName: string;
+    entityType: EntityType;
+    records: LedgerDTO[] | VoucherDTO[];
+    maxAlterId: number;
+  }
+): Promise<IngestResponse> {
+  const payload: PushPayload = {
+    tenantId: cfg.tenantId,
+    companyGuid: args.companyGuid,
+    companyName: args.companyName,
+    entityType: args.entityType,
+    records: args.records,
+    maxAlterId: args.maxAlterId,
+  };
+
+  const url = `${cfg.apiBaseUrl.replace(/\/$/, "")}/api/ingest`;
+  const maxAttempts = 4;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await axios.post<IngestResponse>(url, payload, {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cfg.deviceToken}`,
+        },
+        timeout: 30_000,
+      });
+      return res.data;
+    } catch (err) {
+      const e = err as AxiosError;
+      const status = e.response?.status;
+
+      if (status === 401) {
+        throw new ReauthRequiredError(
+          "Device token rejected (401). Re-pair this connector."
+        );
+      }
+      if (attempt === maxAttempts) {
+        logger.error(
+          { status, err: e.message },
+          `Push failed after ${maxAttempts} attempts`
+        );
+        throw err;
+      }
+      const backoff = 1000 * 2 ** (attempt - 1);
+      logger.warn(
+        { status, attempt, backoff },
+        "Push failed, retrying with backoff"
+      );
+      await sleep(backoff);
+    }
+  }
+  // Unreachable, but satisfies the type checker.
+  throw new Error("pushBatch: exhausted retries");
+}
+
+/**
+ * Report the Tally companies this connector can see and learn which one the
+ * dashboard has selected as active. Best-effort — a failure here shouldn't
+ * abort the sync cycle.
+ */
+export async function reportCompanies(
+  cfg: Config,
+  companies: CompanyDTO[]
+): Promise<string | null> {
+  const url = `${cfg.apiBaseUrl.replace(/\/$/, "")}/api/companies`;
+  const body: CompaniesReportRequest = { companies };
+  try {
+    const res = await axios.post<CompaniesReportResponse>(url, body, {
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${cfg.deviceToken}`,
+      },
+      timeout: 30_000,
+    });
+    return res.data.activeCompanyGuid;
+  } catch (err) {
+    const e = err as AxiosError;
+    if (e.response?.status === 401) {
+      throw new ReauthRequiredError(
+        "Device token rejected (401) while reporting companies."
+      );
+    }
+    logger.warn({ err: e.message }, "Could not report companies (continuing)");
+    return null;
+  }
+}
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}

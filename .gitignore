@@ -1,0 +1,23 @@
+# dependencies
+node_modules
+
+# env — never commit real secrets (.env.example IS committed)
+.env
+.env*.local
+
+# build output
+.next
+dist
+release
+*.blob
+*.tsbuildinfo
+
+# connector local state + paired credentials
+.sync-state.json
+.connector-config.json
+
+# misc
+.DS_Store
+
+# local-only spec/docs (kept out of the repo, as originally configured)
+docs

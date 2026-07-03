@@ -1,0 +1,16 @@
+{
+  "name": "tally-sync",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Read TallyPrime accounting data on any device via a local connector + cloud dashboard.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w apps/web",
+    "dev:connector": "npm run dev -w apps/connector",
+    "seed": "npm run seed -w apps/web",
+    "build:web": "npm run build -w apps/web"
+  }
+}

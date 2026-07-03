@@ -1,0 +1,155 @@
+import { redirect } from "next/navigation";
+import Link from "next/link";
+import {
+  Wallet,
+  ArrowDownLeft,
+  ArrowUpRight,
+  BookOpen,
+  Receipt,
+  RefreshCw,
+  Inbox,
+} from "lucide-react";
+import { getSessionTenant } from "@/lib/tenant";
+import { getOverview } from "@/lib/repo/reports";
+import { formatCurrency, formatRelativeTime } from "@/lib/utils";
+import { StatCard } from "@/components/stat-card";
+import { EmptyState } from "@/components/empty-state";
+import { OutstandingsChart } from "@/components/dashboard/outstandings-chart";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+
+export const dynamic = "force-dynamic";
+
+export default async function OverviewPage() {
+  const tenant = await getSessionTenant();
+  if (!tenant) redirect("/login");
+
+  const s = await getOverview(tenant.orgId);
+  const hasData = s.ledgerCount > 0 || s.voucherCount > 0;
+
+  const chartData = [
+    ...s.topReceivables.map((r) => ({
+      name: r.name,
+      amount: r.amount,
+      kind: "receivable" as const,
+    })),
+    ...s.topPayables.map((p) => ({
+      name: p.name,
+      amount: p.amount,
+      kind: "payable" as const,
+    })),
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
+          <p className="text-sm text-muted-foreground">
+            Key balances synced from TallyPrime.
+          </p>
+        </div>
+        <Badge variant="outline" className="gap-1.5">
+          <RefreshCw className="size-3" />
+          Last sync {formatRelativeTime(s.lastSyncedAt)}
+        </Badge>
+      </div>
+
+      {!hasData ? (
+        <EmptyState
+          icon={Inbox}
+          title="No data synced yet"
+          description="Run the connector on the PC where TallyPrime is installed. Your ledgers and vouchers will appear here within one sync cycle."
+        />
+      ) : (
+        <>
+          {/* KPI grid — 1 col on phones, 2 on small, 4 on large. */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label="Cash & Bank"
+              value={formatCurrency(s.cashAndBank)}
+              icon={Wallet}
+              tone="default"
+            />
+            <StatCard
+              label="Receivables"
+              value={formatCurrency(s.totalReceivables)}
+              icon={ArrowDownLeft}
+              tone="positive"
+              hint={`${s.topReceivables.length} parties owe you`}
+            />
+            <StatCard
+              label="Payables"
+              value={formatCurrency(s.totalPayables)}
+              icon={ArrowUpRight}
+              tone="negative"
+              hint={`${s.topPayables.length} parties you owe`}
+            />
+            <StatCard
+              label="Ledgers"
+              value={s.ledgerCount.toLocaleString("en-IN")}
+              icon={BookOpen}
+              hint={`${s.voucherCount.toLocaleString("en-IN")} vouchers`}
+            />
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-5">
+            <Card className="lg:col-span-3">
+              <CardHeader>
+                <CardTitle>Top outstandings</CardTitle>
+                <CardDescription>
+                  Largest receivables (green) and payables (red).
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <OutstandingsChart data={chartData} />
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-2">
+              <CardHeader>
+                <CardTitle>Who owes you</CardTitle>
+                <CardDescription>Top receivables</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-1">
+                {s.topReceivables.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    No receivables.
+                  </p>
+                ) : (
+                  s.topReceivables.map((r) => (
+                    <div
+                      key={r.tallyGuid}
+                      className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 hover:bg-accent"
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <Receipt className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate text-sm">{r.name}</span>
+                      </span>
+                      <span className="shrink-0 text-sm font-medium tabular-nums text-success">
+                        {formatCurrency(r.amount)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          <p className="text-sm text-muted-foreground">
+            Looking for details?{" "}
+            <Link href="/ledgers" className="text-primary hover:underline">
+              Browse all ledgers →
+            </Link>
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

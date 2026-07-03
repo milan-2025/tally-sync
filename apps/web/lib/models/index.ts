@@ -1,0 +1,231 @@
+import mongoose, { Schema, model, models, type Model } from "mongoose";
+
+/**
+ * Mongoose models. Every business document carries `orgId`; tenant isolation is
+ * enforced by the repo layer (lib/repo/*), never by the database.
+ *
+ * The `models.X || model(...)` guard prevents "OverwriteModelError" during
+ * Next.js hot reload, where this module can be evaluated more than once.
+ */
+
+// ---------------------------------------------------------------------------
+// Organization
+// ---------------------------------------------------------------------------
+export interface OrganizationDoc {
+  _id: mongoose.Types.ObjectId;
+  name: string;
+  createdAt: Date;
+}
+
+const OrganizationSchema = new Schema<OrganizationDoc>({
+  name: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now },
+});
+
+export const Organization: Model<OrganizationDoc> =
+  (models.Organization as Model<OrganizationDoc>) ||
+  model<OrganizationDoc>("Organization", OrganizationSchema, "organizations");
+
+// ---------------------------------------------------------------------------
+// User
+// ---------------------------------------------------------------------------
+export interface UserDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  email: string;
+  name?: string;
+  passwordHash: string;
+  role: "owner" | "member";
+  createdAt: Date;
+}
+
+const UserSchema = new Schema<UserDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, index: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  name: { type: String },
+  passwordHash: { type: String, required: true },
+  role: { type: String, enum: ["owner", "member"], default: "owner" },
+  createdAt: { type: Date, default: Date.now },
+});
+
+export const User: Model<UserDoc> =
+  (models.User as Model<UserDoc>) ||
+  model<UserDoc>("User", UserSchema, "users");
+
+// ---------------------------------------------------------------------------
+// Device (Phase 1 stores the dev token hash; Phase 2 adds pairing)
+// ---------------------------------------------------------------------------
+export interface DeviceDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  deviceTokenHash: string;
+  label: string;
+  lastSeenAt: Date | null;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+const DeviceSchema = new Schema<DeviceDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, index: true },
+  deviceTokenHash: { type: String, required: true, unique: true },
+  label: { type: String, default: "Connector" },
+  lastSeenAt: { type: Date, default: null },
+  revokedAt: { type: Date, default: null },
+  createdAt: { type: Date, default: Date.now },
+});
+
+export const Device: Model<DeviceDoc> =
+  (models.Device as Model<DeviceDoc>) ||
+  model<DeviceDoc>("Device", DeviceSchema, "devices");
+
+// ---------------------------------------------------------------------------
+// TallyCompany
+// ---------------------------------------------------------------------------
+export interface TallyCompanyDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  deviceId?: mongoose.Types.ObjectId;
+  companyGuid: string;
+  companyName: string;
+  isActive: boolean;
+  updatedAt: Date;
+}
+
+const TallyCompanySchema = new Schema<TallyCompanyDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  deviceId: { type: Schema.Types.ObjectId, ref: "Device" },
+  companyGuid: { type: String, required: true },
+  companyName: { type: String, required: true },
+  isActive: { type: Boolean, default: true },
+  updatedAt: { type: Date, default: Date.now },
+});
+TallyCompanySchema.index({ orgId: 1, companyGuid: 1 }, { unique: true });
+
+export const TallyCompany: Model<TallyCompanyDoc> =
+  (models.TallyCompany as Model<TallyCompanyDoc>) ||
+  model<TallyCompanyDoc>("TallyCompany", TallyCompanySchema, "tallyCompanies");
+
+// ---------------------------------------------------------------------------
+// PairingCode — one-time, short-TTL code that links a connector to an org.
+// ---------------------------------------------------------------------------
+export interface PairingCodeDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  code: string;
+  expiresAt: Date;
+  redeemedAt: Date | null;
+  redeemedDeviceId: mongoose.Types.ObjectId | null;
+  createdAt: Date;
+}
+
+const PairingCodeSchema = new Schema<PairingCodeDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, index: true },
+  code: { type: String, required: true, unique: true },
+  expiresAt: { type: Date, required: true },
+  redeemedAt: { type: Date, default: null },
+  redeemedDeviceId: { type: Schema.Types.ObjectId, ref: "Device", default: null },
+  createdAt: { type: Date, default: Date.now },
+});
+// TTL index: Mongo auto-purges the doc once expiresAt passes.
+PairingCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+export const PairingCode: Model<PairingCodeDoc> =
+  (models.PairingCode as Model<PairingCodeDoc>) ||
+  model<PairingCodeDoc>("PairingCode", PairingCodeSchema, "pairingCodes");
+
+// ---------------------------------------------------------------------------
+// Ledger
+// ---------------------------------------------------------------------------
+export interface LedgerDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  companyGuid: string;
+  tallyGuid: string;
+  name: string;
+  parent: string;
+  closingBalance: number;
+  openingBalance: number;
+  alterId: number;
+  updatedAt: Date;
+}
+
+const LedgerSchema = new Schema<LedgerDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  companyGuid: { type: String, required: true },
+  tallyGuid: { type: String, required: true },
+  name: { type: String, required: true },
+  parent: { type: String, default: "" },
+  closingBalance: { type: Number, default: 0 },
+  openingBalance: { type: Number, default: 0 },
+  alterId: { type: Number, default: 0 },
+  updatedAt: { type: Date, default: Date.now },
+});
+LedgerSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });
+LedgerSchema.index({ orgId: 1, name: 1 });
+
+export const Ledger: Model<LedgerDoc> =
+  (models.Ledger as Model<LedgerDoc>) ||
+  model<LedgerDoc>("Ledger", LedgerSchema, "ledgers");
+
+// ---------------------------------------------------------------------------
+// Voucher
+// ---------------------------------------------------------------------------
+export interface VoucherDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  companyGuid: string;
+  tallyGuid: string;
+  date: Date;
+  voucherType: string;
+  voucherNumber: string;
+  partyName: string;
+  amount: number;
+  narration: string;
+  alterId: number;
+  updatedAt: Date;
+}
+
+const VoucherSchema = new Schema<VoucherDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  companyGuid: { type: String, required: true },
+  tallyGuid: { type: String, required: true },
+  date: { type: Date, required: true },
+  voucherType: { type: String, default: "" },
+  voucherNumber: { type: String, default: "" },
+  partyName: { type: String, default: "" },
+  amount: { type: Number, default: 0 },
+  narration: { type: String, default: "" },
+  alterId: { type: Number, default: 0 },
+  updatedAt: { type: Date, default: Date.now },
+});
+VoucherSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });
+VoucherSchema.index({ orgId: 1, date: -1 });
+
+export const Voucher: Model<VoucherDoc> =
+  (models.Voucher as Model<VoucherDoc>) ||
+  model<VoucherDoc>("Voucher", VoucherSchema, "vouchers");
+
+// ---------------------------------------------------------------------------
+// SyncState
+// ---------------------------------------------------------------------------
+export interface SyncStateDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  companyGuid: string;
+  entityType: string;
+  lastAlterId: number;
+  lastSyncedAt: Date;
+}
+
+const SyncStateSchema = new Schema<SyncStateDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  companyGuid: { type: String, required: true },
+  entityType: { type: String, required: true },
+  lastAlterId: { type: Number, default: 0 },
+  lastSyncedAt: { type: Date, default: Date.now },
+});
+SyncStateSchema.index({ orgId: 1, companyGuid: 1, entityType: 1 }, { unique: true });
+
+export const SyncState: Model<SyncStateDoc> =
+  (models.SyncState as Model<SyncStateDoc>) ||
+  model<SyncStateDoc>("SyncState", SyncStateSchema, "syncState");

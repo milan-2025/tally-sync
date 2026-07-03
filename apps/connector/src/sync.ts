@@ -1,0 +1,154 @@
+import { readFile, writeFile } from "fs/promises";
+import { resolve } from "path";
+import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
+import type { Config } from "./config.js";
+import { logger } from "./logger.js";
+import { pushBatch, reportCompanies } from "./push.js";
+
+/** Anything that can supply Tally data — the real client or the mock. */
+export interface TallySource {
+  ping(): Promise<boolean>;
+  listCompanies(): Promise<CompanyDTO[]>;
+  listLedgers(companyName: string): Promise<LedgerDTO[]>;
+  listVouchers(
+    companyName: string,
+    fromDate: string,
+    toDate: string
+  ): Promise<VoucherDTO[]>;
+}
+
+interface LocalSyncState {
+  ledgerAlterId: number;
+  voucherAlterId: number;
+}
+
+const STATE_FILE = resolve(process.cwd(), ".sync-state.json");
+
+async function loadState(): Promise<LocalSyncState> {
+  try {
+    const raw = await readFile(STATE_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    return {
+      ledgerAlterId: Number(parsed.ledgerAlterId) || 0,
+      voucherAlterId: Number(parsed.voucherAlterId) || 0,
+    };
+  } catch {
+    return { ledgerAlterId: 0, voucherAlterId: 0 };
+  }
+}
+
+async function saveState(state: LocalSyncState): Promise<void> {
+  await writeFile(STATE_FILE, JSON.stringify(state, null, 2), "utf8");
+}
+
+/**
+ * Resolve which company to sync. Precedence:
+ *   1. An explicit COMPANY_GUID in the connector config (hard override).
+ *   2. The company the dashboard selected as active (reported back by the API).
+ *   3. The first loaded company (so it works out of the box).
+ * The full list is reported to the API so it shows up in the dashboard.
+ */
+async function resolveCompany(
+  source: TallySource,
+  cfg: Config
+): Promise<CompanyDTO> {
+  const companies = await source.listCompanies();
+  if (companies.length === 0) {
+    throw new Error("No company is loaded in Tally. Open one and retry.");
+  }
+
+  // Explicit override wins.
+  if (cfg.companyGuid) {
+    const match = companies.find((c) => c.guid === cfg.companyGuid);
+    if (!match) {
+      throw new Error(
+        `Configured COMPANY_GUID ${cfg.companyGuid} not found among loaded ` +
+          `companies: ${companies.map((c) => c.name).join(", ")}`
+      );
+    }
+    return match;
+  }
+
+  // Report to the API and honor the dashboard's active selection.
+  const activeGuid = await reportCompanies(cfg, companies);
+  if (activeGuid) {
+    const match = companies.find((c) => c.guid === activeGuid);
+    if (match) return match;
+  }
+  return companies[0];
+}
+
+function tallyDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}${m}${day}`;
+}
+
+/** Run one full sync cycle. Returns a small summary for logging. */
+export async function runSyncCycle(source: TallySource, cfg: Config) {
+  const company = await resolveCompany(source, cfg);
+  const state = await loadState();
+  logger.info(
+    { company: company.name, state },
+    "Starting sync cycle"
+  );
+
+  // --- Ledgers (delta by AlterID) ---
+  const allLedgers = await source.listLedgers(company.name);
+  const newLedgers = allLedgers.filter((l) => l.alterId > state.ledgerAlterId);
+  if (newLedgers.length > 0) {
+    const maxAlterId = Math.max(...newLedgers.map((l) => l.alterId));
+    const res = await pushBatch(cfg, {
+      companyGuid: company.guid,
+      companyName: company.name,
+      entityType: "ledger",
+      records: newLedgers,
+      maxAlterId,
+    });
+    state.ledgerAlterId = Math.max(state.ledgerAlterId, maxAlterId);
+    logger.info(
+      { pushed: newLedgers.length, ...res },
+      "Synced ledgers"
+    );
+  } else {
+    logger.info("No new/changed ledgers");
+  }
+
+  // --- Vouchers (delta by AlterID, bounded by a moving date window) ---
+  const to = new Date();
+  const from = new Date();
+  from.setDate(from.getDate() - cfg.voucherLookbackDays);
+  const allVouchers = await source.listVouchers(
+    company.name,
+    tallyDate(from),
+    tallyDate(to)
+  );
+  const newVouchers = allVouchers.filter(
+    (v) => v.alterId > state.voucherAlterId
+  );
+  if (newVouchers.length > 0) {
+    const maxAlterId = Math.max(...newVouchers.map((v) => v.alterId));
+    const res = await pushBatch(cfg, {
+      companyGuid: company.guid,
+      companyName: company.name,
+      entityType: "voucher",
+      records: newVouchers,
+      maxAlterId,
+    });
+    state.voucherAlterId = Math.max(state.voucherAlterId, maxAlterId);
+    logger.info(
+      { pushed: newVouchers.length, ...res },
+      "Synced vouchers"
+    );
+  } else {
+    logger.info("No new/changed vouchers");
+  }
+
+  await saveState(state);
+  return {
+    company: company.name,
+    ledgers: newLedgers.length,
+    vouchers: newVouchers.length,
+  };
+}

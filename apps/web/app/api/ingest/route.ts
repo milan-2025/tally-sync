@@ -1,0 +1,101 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import type { IngestResponse } from "@tally-sync/shared";
+import { getDeviceTenant } from "@/lib/tenant";
+import {
+  upsertLedgers,
+  upsertVouchers,
+  upsertCompany,
+  advanceSyncState,
+} from "@/lib/repo/ingest";
+
+export const runtime = "nodejs";
+
+const ledgerSchema = z.object({
+  tallyGuid: z.string().min(1),
+  name: z.string(),
+  parent: z.string().default(""),
+  closingBalance: z.number(),
+  openingBalance: z.number(),
+  alterId: z.number(),
+});
+
+const voucherSchema = z.object({
+  tallyGuid: z.string().min(1),
+  date: z.string(),
+  voucherType: z.string().default(""),
+  voucherNumber: z.string().default(""),
+  partyName: z.string().default(""),
+  amount: z.number(),
+  narration: z.string().default(""),
+  alterId: z.number(),
+});
+
+// `tenantId` is accepted for convenience but IGNORED — the org is derived from
+// the authenticated device token, never from the body.
+const payloadSchema = z.discriminatedUnion("entityType", [
+  z.object({
+    tenantId: z.string().optional(),
+    companyGuid: z.string().min(1),
+    companyName: z.string().default(""),
+    entityType: z.literal("ledger"),
+    records: z.array(ledgerSchema),
+    maxAlterId: z.number(),
+  }),
+  z.object({
+    tenantId: z.string().optional(),
+    companyGuid: z.string().min(1),
+    companyName: z.string().default(""),
+    entityType: z.literal("voucher"),
+    records: z.array(voucherSchema),
+    maxAlterId: z.number(),
+  }),
+]);
+
+export async function POST(req: Request) {
+  const tenant = await getDeviceTenant(req.headers.get("authorization"));
+  if (!tenant) {
+    return NextResponse.json(
+      { error: "Invalid or revoked device token" },
+      { status: 401 }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const parsed = payloadSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Validation failed", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const { orgId } = tenant;
+  const { companyGuid, companyName, entityType, records, maxAlterId } =
+    parsed.data;
+
+  await upsertCompany(orgId, companyGuid, companyName || companyGuid);
+
+  const result =
+    entityType === "ledger"
+      ? await upsertLedgers(orgId, companyGuid, records)
+      : await upsertVouchers(orgId, companyGuid, records);
+
+  if (maxAlterId > 0) {
+    await advanceSyncState(orgId, companyGuid, entityType, maxAlterId);
+  }
+
+  const res: IngestResponse = {
+    ok: true,
+    upserted: result.upserted,
+    modified: result.modified,
+    entityType,
+  };
+  return NextResponse.json(res);
+}
