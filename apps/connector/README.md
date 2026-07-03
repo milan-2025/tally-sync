@@ -47,26 +47,44 @@ Test the binary:
 > The "signature seems corrupted" warning from postject is expected for an
 > unsigned binary. Code-sign the exe before distribution.
 
-## Build the installer
+## The end-user experience (download → double-click → paste code)
 
-[installer/tally-sync.iss](installer/tally-sync.iss) is an
-[Inno Setup](https://jrsoftware.org/isinfo.php) script. After `build:exe`:
+The connector ships as a friendly installer so a non-technical colleague never
+touches a terminal:
+
+1. They click **Download for Windows** in the dashboard (Connectors page).
+2. They run `TallySyncConnectorSetup.exe`. The wizard shows **one field** — paste
+   the pairing code — and clicks through to Finish.
+3. Behind the scenes the installer copies the exe, pairs + configures it (the
+   cloud URL is **baked into the binary**, so nothing to type), and registers a
+   **Windows scheduled task** that runs it at every boot as SYSTEM.
+
+Config + state live in a fixed location, `%ProgramData%\TallySync\`, so the
+installer's setup step and the background task read the same files.
+
+> Why a scheduled task, not a Windows service? A plain executable isn't
+> service-control-aware, so `sc create` would report it as "not responding". A
+> boot-triggered scheduled task runs the exe reliably with no wrapper binary.
+> (`--install-service`/node-windows is still available if you distribute the raw
+> `dist/connector.cjs` on a machine that has Node installed.)
+
+## Building & publishing the installer (automated)
+
+Pushing a `v*` tag triggers
+[.github/workflows/release-connector.yml](../../.github/workflows/release-connector.yml),
+which on a Windows runner: `npm ci` → `build:exe` (baking in
+`vars.CONNECTOR_API_URL`) → installs Inno Setup → compiles the installer →
+publishes it to a **GitHub Release**. No local Inno Setup needed.
 
 ```bash
-iscc installer\tally-sync.iss      # → release/TallySyncConnectorSetup.exe
+git tag v0.1.0 && git push origin v0.1.0
 ```
 
-The installer drops the exe in Program Files, runs `--setup` (pairing code +
-company choice), then registers it as an **auto-starting Windows service** via
-the built-in `sc.exe`. Uninstall stops and deletes the service.
+The dashboard's download button defaults to the latest release asset, so a new
+tag = a new downloadable installer.
 
-Host the resulting `TallySyncConnectorSetup.exe` and point
-`NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL` at it to enable the dashboard's
-**Download for Windows** button.
-
-## Running as a service (Node-bundle alternative)
-
-If you distribute the CJS bundle instead of the exe (i.e. Node is installed on
-the PC), `--install-service` uses [node-windows](https://github.com/coreybutler/node-windows)
-to register `dist/connector.cjs` as a service (needs Administrator). The exe
-distribution uses `sc.exe` via the installer instead.
+To build locally instead (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
+```bash
+CONNECTOR_API_URL=https://your-app.vercel.app npm run build:exe -w apps/connector
+iscc installer\tally-sync.iss     # → release/TallySyncConnectorSetup.exe
+```

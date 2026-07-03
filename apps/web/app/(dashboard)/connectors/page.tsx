@@ -24,7 +24,11 @@ export default async function ConnectorsPage() {
     listCompanies(tenant.orgId),
   ]);
 
-  const downloadUrl = process.env.NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL;
+  // Defaults to the latest GitHub Release asset (published by the
+  // release-connector workflow). Override with NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL.
+  const downloadUrl =
+    process.env.NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL ||
+    "https://github.com/milan-2025/tally-sync/releases/latest/download/TallySyncConnectorSetup.exe";
 
   return (
     <div className="space-y-6">
@@ -48,23 +52,15 @@ export default async function ConnectorsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
-          {downloadUrl ? (
-            <Button asChild>
-              <a href={downloadUrl} download>
-                <Download className="size-4" />
-                Download for Windows
-              </a>
-            </Button>
-          ) : (
-            <Button disabled title="Set NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL to enable">
+          <Button asChild>
+            <a href={downloadUrl}>
               <Download className="size-4" />
               Download for Windows
-            </Button>
-          )}
+            </a>
+          </Button>
           <p className="text-xs text-muted-foreground">
-            {downloadUrl
-              ? "Run the installer, paste a pairing code below when prompted, and pick your company."
-              : "Build it with “npm run build:exe -w apps/connector”, host the installer, then set NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL."}
+            Run the installer and paste a pairing code (generate one below) when
+            prompted. It links to your Tally and starts syncing automatically.
           </p>
         </CardContent>
       </Card>

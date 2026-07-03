@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, Suspense } from "react";
 import Link from "next/link";
+import { TopLoader } from "@/components/top-loader";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
@@ -126,6 +127,9 @@ export function AppShell({
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[16rem_1fr]">
+      <Suspense fallback={null}>
+        <TopLoader />
+      </Suspense>
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-dvh flex-col border-r bg-card p-4 lg:flex">
         <div className="px-2 py-2">

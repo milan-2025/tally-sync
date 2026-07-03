@@ -23,11 +23,17 @@ mkdirSync("release", { recursive: true });
 console.log("1/4  Bundling with esbuild…");
 // Bake CONNECTOR_PACKAGED=1 into the binary so the logger uses plain pino
 // (no pino-pretty worker thread, which can't be loaded inside a SEA binary).
+// Bake CONNECTOR_API_URL (the deployed dashboard URL) as the default API base,
+// so the installer never has to ask the user for it.
+const apiUrl = (process.env.CONNECTOR_API_URL || "").replace(/\/+$/, "");
+if (apiUrl) console.log(`     Baking API URL: ${apiUrl}`);
+else console.log("     No CONNECTOR_API_URL set — binary defaults to localhost.");
 run(
   "npx --yes esbuild src/index.ts --bundle --platform=node --format=cjs " +
     "--target=node20 --outfile=dist/connector.cjs " +
     "--external:node-windows --external:pino-pretty " +
-    `--define:process.env.CONNECTOR_PACKAGED="'1'"`
+    `--define:process.env.CONNECTOR_PACKAGED="'1'" ` +
+    `--define:process.env.API_BASE_URL="'${apiUrl}'"`
 );
 if (!existsSync("dist/connector.cjs")) throw new Error("bundle missing");
 

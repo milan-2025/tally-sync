@@ -93,18 +93,22 @@ async function main() {
     "Tally Sync connector starting"
   );
 
-  // Connectivity check — never crash silently if Tally is unreachable.
+  // Connectivity check. When running as a background task the connector starts
+  // at boot — before TallyPrime is up — so we must NOT exit here; we warn and let
+  // the loop keep retrying, and it starts syncing the moment Tally comes online.
+  // Only `--once` (a manual one-shot) exits on failure.
   if (!cfg.mock) {
     const ok = await source.ping();
     if (!ok) {
-      logger.error(
-        "TallyPrime is not reachable. In Tally: F1 (Help) → Settings → " +
-          "Advanced Configuration → enable the HTTP server (port 9000), load a " +
-          "company, then restart this connector. Run with --mock to test without Tally."
+      logger.warn(
+        "TallyPrime is not reachable yet. Will keep retrying every cycle. " +
+          "In Tally: F1 (Help) → Settings → Advanced Configuration → enable the " +
+          "HTTP server (port 9000) and load a company."
       );
-      process.exit(1);
+      if (runOnce) process.exit(1);
+    } else {
+      logger.info("Connected to TallyPrime");
     }
-    logger.info("Connected to TallyPrime");
   }
 
   let stop = false;

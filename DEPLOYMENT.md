@@ -107,30 +107,39 @@ same way and gets its own isolated data.
 
 ---
 
-## 7. Connect a Tally PC (your colleague)
+## 7. Publish the connector installer (one-time)
 
-On the PC where TallyPrime runs:
+So your colleague can just download and run it, you publish a Windows installer
+via GitHub Actions — no local tooling needed.
 
-1. In your dashboard → **Connectors** → **Generate pairing code**.
-2. Get the connector onto that PC. Either:
-   - **Installer:** `npm run build:exe -w apps/connector`, then build the
-     installer (`iscc installer\tally-sync.iss`), host
-     `TallySyncConnectorSetup.exe`, and set `NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL`
-     so the dashboard's **Download for Windows** button serves it; **or**
-   - **Just the exe:** copy `apps/connector/release/tally-sync-connector.exe`.
-3. Run setup and point it at your **production URL** (not localhost):
+1. Repo → **Settings → Secrets and variables → Actions → Variables** → **New
+   variable**: `CONNECTOR_API_URL` = `https://<your-url>` (your Vercel URL). This
+   gets baked into the installer so the colleague never types a URL.
+2. Tag a release and push it:
+   ```bash
+   git tag v0.1.0 && git push origin v0.1.0
    ```
-   tally-sync-connector.exe --setup
-   ```
-   Enter the **Cloud API URL** = `https://<your-url>`, paste the pairing code,
-   and choose the company. The URL, token and company are saved locally, so the
-   connector keeps using them on every run.
-4. Install it as a background service so it runs on boot:
-   ```
-   tally-sync-connector.exe --install-service      (or use the installer)
-   ```
+   The **Release connector** workflow builds the exe + installer and attaches
+   `TallySyncConnectorSetup.exe` to a GitHub Release automatically.
+3. The dashboard's **Download for Windows** button already points at the latest
+   release asset. (To use a different host, set `NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL`
+   in Vercel.)
 
-Within one sync cycle, your Tally data appears in the dashboard — from any device.
+## 8. Connect a Tally PC (your colleague — the easy part)
+
+On the PC where TallyPrime runs, your colleague:
+
+1. Opens your dashboard → **Connectors** → clicks **Generate pairing code**.
+2. Clicks **Download for Windows** and runs `TallySyncConnectorSetup.exe`.
+3. Pastes the pairing code on the one wizard page → **Finish**.
+
+That's it — no commands, no URL. The installer pairs it, picks the company, and
+sets it to run automatically at every boot. Within one sync cycle the Tally data
+appears in the dashboard, viewable from any device.
+
+> TallyPrime must be running with a company loaded and its HTTP server enabled
+> (`F1 → Settings → Advanced Configuration → HTTP server`, port 9000). If it
+> isn't up yet, the connector waits and starts syncing the moment it is.
 
 ---
 

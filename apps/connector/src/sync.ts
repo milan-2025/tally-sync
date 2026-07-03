@@ -4,6 +4,7 @@ import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
 import type { Config } from "./config.js";
 import { logger } from "./logger.js";
 import { pushBatch, reportCompanies } from "./push.js";
+import { getConfigDir } from "./store.js";
 
 /** Anything that can supply Tally data — the real client or the mock. */
 export interface TallySource {
@@ -22,7 +23,7 @@ interface LocalSyncState {
   voucherAlterId: number;
 }
 
-const STATE_FILE = resolve(process.cwd(), ".sync-state.json");
+const STATE_FILE = resolve(getConfigDir(), ".sync-state.json");
 
 async function loadState(): Promise<LocalSyncState> {
   try {
