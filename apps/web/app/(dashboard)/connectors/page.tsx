@@ -24,11 +24,9 @@ export default async function ConnectorsPage() {
     listCompanies(tenant.orgId),
   ]);
 
-  // Defaults to the latest GitHub Release asset (published by the
-  // release-connector workflow). Override with NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL.
-  const downloadUrl =
-    process.env.NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL ||
-    "https://github.com/milan-2025/tally-sync/releases/latest/download/TallySyncConnectorSetup.exe";
+  // Resolved server-side at request time (see /api/download/connector) so it
+  // never 404s before a release is published.
+  const downloadUrl = "/api/download/connector";
 
   return (
     <div className="space-y-6">
