@@ -91,8 +91,14 @@ Also make sure your `MONGODB_URI` ends with a database name, e.g.
 
 After deploy, Vercel gives you a URL like `https://tally-sync-xyz.vercel.app`.
 
-1. Vercel → Project → **Settings → Environment Variables**: set
-   `NEXT_PUBLIC_APP_URL` (and, if login misbehaves, add `AUTH_URL`) to that URL.
+1. Vercel → Project → **Settings → Environment Variables**: set **all** of these
+   to that URL — do NOT leave any as `localhost`:
+   - `NEXTAUTH_URL` = `https://<your-url>`
+   - `NEXT_PUBLIC_APP_URL` = `https://<your-url>`
+   - (`AUTH_URL` too, if you added it)
+   > ⚠️ If `NEXTAUTH_URL` is left as `http://localhost:3000`, logging in on the
+   > hosted site will **redirect users to their own localhost** (looks like the
+   > site "breaks" after login). This is the #1 gotcha.
 2. **Redeploy** (Deployments → ⋯ → Redeploy) so the new values take effect.
 3. (Optional) Add a **custom domain** under Settings → Domains, then use that URL
    instead.
@@ -153,6 +159,9 @@ Preview deploys are created for pull requests.
 - **Build fails on `@tally-sync/shared`** → confirm Root Directory is `apps/web`;
   Vercel installs from the repo root so the workspace package resolves.
 - **DB connection timeouts** → Atlas Network Access must include `0.0.0.0/0`.
-- **Login redirect loops** → set `AUTH_URL` to the exact production URL and redeploy.
+- **Login redirect loops, or login sends you to localhost** → `NEXTAUTH_URL`
+  (and `AUTH_URL`, if set) must be the exact production URL, not localhost. Redeploy.
+- **Site looks unstyled after login** → same cause: you were redirected to a
+  localhost dev server. Fix `NEXTAUTH_URL` as above.
 - **Connector hits localhost** → re-run `--setup` and enter the production URL,
   or set the `API_BASE_URL` env var on that PC.
