@@ -51,9 +51,18 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/IM ""{#ExeName}"" /F"; Flags: runh
 [Code]
 var
   PairingPage: TInputQueryWizardPage;
+  AlreadyConfigured: Boolean;
+
+{ Has this PC been paired before? (config persists in %ProgramData%\TallySync) }
+function IsConfigured(): Boolean;
+begin
+  Result := FileExists(
+    ExpandConstant('{commonappdata}\TallySync\.connector-config.json'));
+end;
 
 procedure InitializeWizard;
 begin
+  AlreadyConfigured := IsConfigured();
   PairingPage := CreateInputQueryPage(wpWelcome,
     'Connect to your dashboard',
     'Enter your pairing code',
@@ -68,10 +77,16 @@ begin
   Result := Trim(PairingPage.Values[0]);
 end;
 
+{ On an update (already paired), skip the pairing page entirely. }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = PairingPage.ID) and AlreadyConfigured;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if CurPageID = PairingPage.ID then
+  if (CurPageID = PairingPage.ID) and (not AlreadyConfigured) then
   begin
     if GetPairingCode('') = '' then
     begin
@@ -79,6 +94,19 @@ begin
       Result := False;
     end;
   end;
+end;
+
+{ Stop the running connector before files are copied, so we can overwrite the
+  exe during an update (otherwise the file is locked). }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\schtasks.exe'),
+    '/End /TN "' + '{#TaskName}' + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'),
+    '/IM "{#ExeName}" /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -90,15 +118,19 @@ begin
   begin
     ExePath := ExpandConstant('{app}\{#ExeName}');
 
-    { 1. Pair + configure silently (cloud URL is baked into the exe). }
-    if (not Exec(ExePath, '--setup --pair "' + GetPairingCode('') + '"',
-        '', SW_HIDE, ewWaitUntilTerminated, Code)) or (Code <> 0) then
-      MsgBox('The connector was installed, but pairing did not complete ' +
-        '(the code may be wrong or expired). Open Start Menu → ' +
-        '"Reconfigure Tally Sync" to try again with a fresh code.',
-        mbInformation, MB_OK);
+    { 1. First-time install: pair + configure (URL is baked into the exe).
+         Update: keep the existing pairing, just refresh the program. }
+    if not AlreadyConfigured then
+    begin
+      if (not Exec(ExePath, '--setup --pair "' + GetPairingCode('') + '"',
+          '', SW_HIDE, ewWaitUntilTerminated, Code)) or (Code <> 0) then
+        MsgBox('The connector was installed, but pairing did not complete ' +
+          '(the code may be wrong or expired). Open Start Menu → ' +
+          '"Reconfigure Tally Sync" to try again with a fresh code.',
+          mbInformation, MB_OK);
+    end;
 
-    { 2. Register an auto-start task that runs it at boot as SYSTEM. }
+    { 2. (Re)register the auto-start task to point at the (new) exe. }
     TaskCmd := '/Create /TN "' + '{#TaskName}' + '" /TR "\"' + ExePath +
       '\"" /SC ONSTART /RU SYSTEM /RL HIGHEST /F';
     Exec(ExpandConstant('{sys}\schtasks.exe'), TaskCmd, '', SW_HIDE,
