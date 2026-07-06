@@ -77,9 +77,8 @@ begin
   if AlreadyConfigured then
     Prompt :=
       'This computer is already connected to Tally Sync.' + #13#10 +
-      '• Leave the box BLANK to keep the current connection (just update the app).' +
-      #13#10 +
-      '• Or paste a NEW pairing code to connect it to a different account/company.'
+      '- Leave the box BLANK to keep the current connection (just update the app).' + #13#10 +
+      '- Or paste a NEW pairing code to connect it to a different account/company.'
   else
     Prompt :=
       'In your Tally Sync dashboard, open the Connectors page, click ' +
