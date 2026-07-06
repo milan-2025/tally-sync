@@ -42,8 +42,10 @@ jobs:
         run: choco install innosetup -y --no-progress
 
       - name: Compile the installer
+        shell: pwsh
         run: |
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" apps\connector\installer\tally-sync.iss
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "apps\connector\installer\tally-sync.iss"
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2

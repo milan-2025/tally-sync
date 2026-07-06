@@ -14,7 +14,10 @@
 ;   iscc installer\tally-sync.iss            (creates release\TallySyncConnectorSetup.exe)
 
 #define AppName "Tally Sync Connector"
-#define AppVersion "0.1.0"
+; AppVersion is passed by CI via /DAppVersion=<tag>; falls back to a dev label.
+#ifndef AppVersion
+  #define AppVersion "0.0.0-dev"
+#endif
 #define AppPublisher "Tally Sync"
 #define ExeName "tally-sync-connector.exe"
 #define TaskName "TallySyncConnector"
