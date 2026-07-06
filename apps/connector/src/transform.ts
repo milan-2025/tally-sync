@@ -1,100 +1,219 @@
 import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
 
 /**
- * XML → clean JSON DTOs. Tally's XML is loosely typed (numbers arrive as
- * strings, "Cr" balances are negative, single vs. array depending on count),
- * so every accessor here is defensive.
+ * Version-agnostic parsing of TallyPrime XML.
+ *
+ * Different TallyPrime versions return the same data in slightly different
+ * shapes: a value may be a plain scalar, or wrapped with a TYPE attribute
+ * (`{ "#text": 212, "@_TYPE": "Number" }`), a field may be an element or an
+ * attribute (`<LEDGER NAME="...">` vs `<NAME>...</NAME>`), a name may be nested
+ * in a language list, and rows may be nested at different depths. Everything
+ * below is written to tolerate all of that rather than assume one layout.
  */
 
-/**
- * Unwrap a fast-xml-parser value. TallyPrime tags carry a TYPE attribute, so a
- * value like `<ALTERID TYPE="Number">212</ALTERID>` parses to
- * `{ "#text": 212, "@_TYPE": "Number" }`. We pull out `#text`; an element with
- * only an attribute (e.g. an empty `<CLOSINGBALANCE TYPE="Amount"/>`) has no
- * `#text`, so it reads as empty.
- */
+// ---------------------------------------------------------------------------
+// Low-level value coercion
+// ---------------------------------------------------------------------------
+
+/** Unwrap a fast-xml-parser value to a scalar: handles {#text}, arrays, plain. */
 function unwrap(raw: unknown): unknown {
+  if (Array.isArray(raw)) return unwrap(raw[0]);
   if (raw != null && typeof raw === "object") {
-    const obj = raw as Record<string, unknown>;
-    return "#text" in obj ? obj["#text"] : undefined;
+    const o = raw as Record<string, unknown>;
+    return "#text" in o ? o["#text"] : undefined;
   }
   return raw;
 }
 
-/** Coerce Tally's numeric values to a number. Handles "1,234.50 Cr" etc. */
+/** Coerce any Tally value to a number. Handles "1,234.50", " 212", "500 Cr". */
 export function toNumber(raw: unknown): number {
-  raw = unwrap(raw);
-  if (typeof raw === "number") return raw;
-  if (raw == null) return 0;
-  const s = String(raw).trim();
+  const v = unwrap(raw);
+  if (typeof v === "number") return v;
+  if (v == null) return 0;
+  const s = String(v).trim();
   if (!s) return 0;
-  const isCr = /cr/i.test(s);
+  const isCr = /\bcr\b/i.test(s);
   const cleaned = s.replace(/[^0-9.\-]/g, "");
   const n = Number(cleaned);
   if (Number.isNaN(n)) return 0;
-  // In Tally, a positive closing balance is Dr and negative is Cr. Some exports
-  // already carry the sign; only flip when an explicit "Cr" suffix is present
-  // and the number wasn't already negative.
+  // Positive = Dr, negative = Cr. Only flip when an explicit "Cr" is present
+  // and the number isn't already negative.
   return isCr && n > 0 ? -n : n;
 }
 
+/** Coerce any Tally value to trimmed text. */
 export function toText(raw: unknown): string {
-  raw = unwrap(raw);
-  if (raw == null) return "";
-  return String(raw).trim();
+  const v = unwrap(raw);
+  return v == null ? "" : String(v).trim();
 }
 
-/** Ensure a value that may be a single object or an array is always an array. */
 export function asArray<T>(v: T | T[] | undefined | null): T[] {
   if (v == null) return [];
   return Array.isArray(v) ? v : [v];
 }
 
-export function transformCompanies(raw: any[]): CompanyDTO[] {
-  return raw
-    .map((c) => ({
-      guid: toText(c?.GUID),
-      name: toText(c?.["@_NAME"] ?? c?.NAME),
-      startingFrom: toText(c?.STARTINGFROM) || undefined,
-    }))
-    .filter((c) => c.guid && c.name);
+// ---------------------------------------------------------------------------
+// Flexible field + row access
+// ---------------------------------------------------------------------------
+
+/**
+ * Find a field on a record by any candidate name, case-insensitively, matching
+ * both element (`<GUID>`) and attribute (`@_NAME`) forms. Returns the first
+ * non-empty value found.
+ */
+function field(record: unknown, candidates: string[]): unknown {
+  if (!record || typeof record !== "object") return undefined;
+  const obj = record as Record<string, unknown>;
+  const wanted = candidates.map((c) => c.toLowerCase());
+  for (const w of wanted) {
+    for (const key of Object.keys(obj)) {
+      const kl = key.toLowerCase();
+      if (kl === w || kl === "@_" + w) {
+        const v = unwrap(obj[key]);
+        if (v !== undefined && v !== null && String(v).trim() !== "") return v;
+      }
+    }
+  }
+  return undefined;
 }
 
-export function transformLedgers(raw: any[]): LedgerDTO[] {
-  return raw
-    .map((l) => ({
-      tallyGuid: toText(l?.GUID),
-      name: toText(l?.["@_NAME"] ?? l?.NAME),
-      parent: toText(l?.PARENT),
-      closingBalance: toNumber(l?.CLOSINGBALANCE),
-      openingBalance: toNumber(l?.OPENINGBALANCE),
-      alterId: toNumber(l?.ALTERID),
+const fieldNum = (record: unknown, ...c: string[]) => toNumber(field(record, c));
+const fieldText = (record: unknown, ...c: string[]) => toText(field(record, c));
+
+/** Recursively collect every element with the given tag (case-insensitive). */
+function findElements(node: unknown, tag: string): unknown[] {
+  const out: unknown[] = [];
+  const target = tag.toLowerCase();
+  const walk = (n: unknown) => {
+    if (n == null || typeof n !== "object") return;
+    for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
+      if (k.toLowerCase() === target) {
+        for (const item of asArray(v)) out.push(item);
+      } else {
+        for (const item of asArray(v)) walk(item);
+      }
+    }
+  };
+  walk(node);
+  return out;
+}
+
+/**
+ * Pull the rows for a collection tag from a parsed Tally response, tolerant of
+ * nesting depth. Searches BODY.DATA first (so the CMPINFO summary counts in
+ * BODY.DESC — e.g. `<LEDGER>0</LEDGER>` — are ignored), then the whole tree.
+ */
+export function extractRows(parsed: unknown, tag: string): unknown[] {
+  const p = parsed as
+    | { ENVELOPE?: { BODY?: { DATA?: unknown } } }
+    | undefined;
+  const data = p?.ENVELOPE?.BODY?.DATA;
+  let rows = data ? findElements(data, tag) : [];
+  if (rows.length === 0) rows = findElements(parsed, tag);
+  // Only keep object rows (a stray scalar like a CMPINFO count isn't a record).
+  return rows.filter((r) => r != null && typeof r === "object");
+}
+
+/** A name may be an attribute, an element, or nested in a language list. */
+function extractName(record: unknown): string {
+  const direct = fieldText(record, "NAME");
+  if (direct) return direct;
+  if (record && typeof record === "object") {
+    const obj = record as Record<string, unknown>;
+    for (const ln of asArray(obj["LANGUAGENAME.LIST"])) {
+      const lnObj = ln as Record<string, unknown>;
+      for (const nl of asArray(lnObj?.["NAME.LIST"])) {
+        const nm = fieldText(nl, "NAME") || toText(nl);
+        if (nm) return nm;
+      }
+    }
+  }
+  return "";
+}
+
+// ---------------------------------------------------------------------------
+// DTO transforms
+// ---------------------------------------------------------------------------
+
+export function transformCompanies(raw: unknown[]): CompanyDTO[] {
+  return asArray(raw)
+    .map((c) => ({
+      guid: fieldText(c, "GUID"),
+      name: extractName(c),
+      startingFrom: fieldText(c, "STARTINGFROM", "STARTINGDATE") || undefined,
     }))
+    .filter((c) => c.name);
+}
+
+export function transformLedgers(raw: unknown[]): LedgerDTO[] {
+  return asArray(raw)
+    .map((l) => {
+      const name = extractName(l);
+      return {
+        // Fall back to the name as the key for versions that omit GUID.
+        tallyGuid: fieldText(l, "GUID") || name,
+        name,
+        parent: fieldText(l, "PARENT"),
+        closingBalance: fieldNum(l, "CLOSINGBALANCE"),
+        openingBalance: fieldNum(l, "OPENINGBALANCE"),
+        alterId: fieldNum(l, "ALTERID"),
+      };
+    })
     .filter((l) => l.tallyGuid && l.name);
 }
 
-/** Tally dates arrive as YYYYMMDD; convert to ISO yyyy-mm-dd. */
+/** Tally dates arrive as YYYYMMDD (sometimes DD-MM-YYYY); normalize to ISO. */
 export function tallyDateToISO(raw: unknown): string {
   const s = toText(raw);
-  const m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  if (!s) return "";
+  const ymd = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (ymd) return `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy)
+    return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
   const d = new Date(s);
-  return Number.isNaN(d.getTime())
-    ? new Date().toISOString().slice(0, 10)
-    : d.toISOString().slice(0, 10);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
 }
 
-export function transformVouchers(raw: any[]): VoucherDTO[] {
-  return raw
-    .map((v) => ({
-      tallyGuid: toText(v?.GUID),
-      date: tallyDateToISO(v?.DATE),
-      voucherType: toText(v?.VOUCHERTYPENAME ?? v?.["@_VCHTYPE"]),
-      voucherNumber: toText(v?.VOUCHERNUMBER),
-      partyName: toText(v?.PARTYLEDGERNAME ?? v?.PARTYNAME),
-      amount: Math.abs(toNumber(v?.AMOUNT)),
-      narration: toText(v?.NARRATION),
-      alterId: toNumber(v?.ALTERID),
-    }))
+/** Voucher amount: a direct field, else the largest ledger-entry amount. */
+function extractVoucherAmount(v: unknown): number {
+  const direct = fieldNum(v, "AMOUNT");
+  if (direct) return Math.abs(direct);
+  if (v && typeof v === "object") {
+    const obj = v as Record<string, unknown>;
+    for (const key of ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"]) {
+      let max = 0;
+      for (const e of asArray(obj[key])) {
+        const amt = Math.abs(fieldNum(e, "AMOUNT"));
+        if (amt > max) max = amt;
+      }
+      if (max) return max;
+    }
+  }
+  return 0;
+}
+
+export function transformVouchers(raw: unknown[]): VoucherDTO[] {
+  return asArray(raw)
+    .map((v) => {
+      const date =
+        tallyDateToISO(field(v, ["DATE", "VOUCHERDATE"])) ||
+        new Date().toISOString().slice(0, 10);
+      const voucherType = fieldText(v, "VOUCHERTYPENAME", "VCHTYPE", "VOUCHERTYPE");
+      const voucherNumber = fieldText(v, "VOUCHERNUMBER", "VCHNO");
+      return {
+        // Fall back to a composite key for versions that omit the voucher GUID.
+        tallyGuid:
+          fieldText(v, "GUID") ||
+          [voucherType, voucherNumber, date].filter(Boolean).join("|"),
+        date,
+        voucherType,
+        voucherNumber,
+        partyName: fieldText(v, "PARTYLEDGERNAME", "PARTYNAME", "LEDGERNAME"),
+        amount: extractVoucherAmount(v),
+        narration: fieldText(v, "NARRATION"),
+        alterId: fieldNum(v, "ALTERID"),
+      };
+    })
     .filter((v) => v.tallyGuid);
 }

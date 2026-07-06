@@ -1,9 +1,8 @@
 import axios, { AxiosError } from "axios";
 import { XMLParser } from "fast-xml-parser";
 import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
-import { logger } from "./logger.js";
 import {
-  asArray,
+  extractRows,
   transformCompanies,
   transformLedgers,
   transformVouchers,
@@ -65,8 +64,7 @@ export class TallyClient {
       "StartingFrom",
     ]);
     const data = await this.post(xml);
-    const rows = extractCollection(data, "COMPANY");
-    return transformCompanies(rows);
+    return transformCompanies(extractRows(data, "COMPANY"));
   }
 
   async listLedgers(companyName: string): Promise<LedgerDTO[]> {
@@ -77,8 +75,7 @@ export class TallyClient {
       companyName
     );
     const data = await this.post(xml);
-    const rows = extractCollection(data, "LEDGER");
-    return transformLedgers(rows);
+    return transformLedgers(extractRows(data, "LEDGER"));
   }
 
   async listVouchers(
@@ -88,8 +85,7 @@ export class TallyClient {
   ): Promise<VoucherDTO[]> {
     const xml = voucherCollectionRequest(companyName, fromDate, toDate);
     const data = await this.post(xml);
-    const rows = extractCollection(data, "VOUCHER");
-    return transformVouchers(rows);
+    return transformVouchers(extractRows(data, "VOUCHER"));
   }
 
   // --- Raw responses (for --diagnose): return Tally's XML verbatim so we can
@@ -198,21 +194,6 @@ function voucherCollectionRequest(
 }
 
 // ---------------------------------------------------------------------------
-// Response extraction — Tally nests the rows a few different ways.
-// ---------------------------------------------------------------------------
-
-function extractCollection(data: any, tag: string): any[] {
-  const collection =
-    data?.ENVELOPE?.BODY?.DATA?.COLLECTION ??
-    data?.ENVELOPE?.BODY?.DATA ??
-    {};
-  const rows = asArray(collection?.[tag]);
-  if (rows.length === 0) {
-    const line = data?.ENVELOPE?.BODY?.DATA?.LINEERROR;
-    if (line) logger.warn({ tallyError: line }, "Tally returned a line error");
-  }
-  return rows;
-}
 
 function escapeXml(s: string): string {
   return s
