@@ -49,12 +49,18 @@ async function resolveCredentials(cfg: Config): Promise<boolean> {
   return false;
 }
 
+const VERSION = process.env.CONNECTOR_VERSION || "dev";
+
 async function main() {
   const cfg = loadConfig();
   const argv = process.argv.slice(2);
   const runOnce = argv.includes("--once");
 
   // --- Subcommands (Phase 3) ---
+  if (argv.includes("--version") || argv.includes("-v")) {
+    console.log(`Tally Sync connector v${VERSION}`);
+    process.exit(0);
+  }
   if (argv.includes("--setup")) {
     await runSetup(cfg);
     process.exit(0);
@@ -94,6 +100,7 @@ async function main() {
 
   logger.info(
     {
+      version: VERSION,
       mode: cfg.mock ? "MOCK" : "TALLY",
       tally: cfg.mock ? "n/a" : cfg.tallyUrl,
       api: cfg.apiBaseUrl,

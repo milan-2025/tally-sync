@@ -35,6 +35,7 @@ jobs:
       - name: Build the connector .exe (Node SEA)
         env:
           CONNECTOR_API_URL: ${{ vars.CONNECTOR_API_URL }}
+          CONNECTOR_VERSION: ${{ github.ref_name }}
         run: npm run build:exe -w apps/connector
 
       - name: Install Inno Setup

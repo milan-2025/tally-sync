@@ -9,7 +9,7 @@
  * Output:  apps/connector/release/tally-sync-connector.exe
  */
 import { execSync } from "node:child_process";
-import { copyFileSync, mkdirSync, existsSync } from "node:fs";
+import { copyFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const run = (cmd) => execSync(cmd, { stdio: "inherit" });
@@ -28,11 +28,18 @@ console.log("1/4  Bundling with esbuild…");
 const apiUrl = (process.env.CONNECTOR_API_URL || "").replace(/\/+$/, "");
 if (apiUrl) console.log(`     Baking API URL: ${apiUrl}`);
 else console.log("     No CONNECTOR_API_URL set — binary defaults to localhost.");
+
+// Version stamp: the release tag (set by CI) or the package.json version.
+const pkgVersion = JSON.parse(readFileSync("package.json", "utf8")).version;
+const version = (process.env.CONNECTOR_VERSION || pkgVersion).replace(/^v/, "");
+console.log(`     Baking version: ${version}`);
+
 run(
   "npx --yes esbuild src/index.ts --bundle --platform=node --format=cjs " +
     "--target=node20 --outfile=dist/connector.cjs " +
     "--external:node-windows --external:pino-pretty " +
     `--define:process.env.CONNECTOR_PACKAGED="'1'" ` +
+    `--define:process.env.CONNECTOR_VERSION="'${version}'" ` +
     `--define:process.env.API_BASE_URL="'${apiUrl}'"`
 );
 if (!existsSync("dist/connector.cjs")) throw new Error("bundle missing");
