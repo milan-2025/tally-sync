@@ -51,6 +51,12 @@ Name: "{group}\Uninstall Tally Sync"; Filename: "{uninstallexe}"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""{#TaskName}"" /F"; Flags: runhidden; RunOnceId: "DelTask"
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM ""{#ExeName}"" /F"; Flags: runhidden; RunOnceId: "KillProc"
 
+[UninstallDelete]
+; Full uninstall = clean slate: remove the saved pairing/config so a later
+; fresh install asks for a pairing code again. (Updates install over the top and
+; do NOT run this, so pairing is preserved across updates.)
+Type: filesandordirs; Name: "{commonappdata}\TallySync"
+
 [Code]
 var
   PairingPage: TInputQueryWizardPage;
@@ -64,14 +70,23 @@ begin
 end;
 
 procedure InitializeWizard;
+var
+  Prompt: String;
 begin
   AlreadyConfigured := IsConfigured();
+  if AlreadyConfigured then
+    Prompt :=
+      'This computer is already connected to Tally Sync.' + #13#10 +
+      '• Leave the box BLANK to keep the current connection (just update the app).' +
+      #13#10 +
+      '• Or paste a NEW pairing code to connect it to a different account/company.'
+  else
+    Prompt :=
+      'In your Tally Sync dashboard, open the Connectors page, click ' +
+      '"Generate pairing code", and paste the code below. It links this ' +
+      'computer to your organization.';
   PairingPage := CreateInputQueryPage(wpWelcome,
-    'Connect to your dashboard',
-    'Enter your pairing code',
-    'In your Tally Sync dashboard, open the Connectors page, click ' +
-    '"Generate pairing code", and paste the code below. It links this ' +
-    'computer to your organization.');
+    'Connect to your dashboard', 'Enter your pairing code', Prompt);
   PairingPage.Add('Pairing code (e.g. TALLY-XXXX-XXX):', False);
 end;
 
@@ -80,22 +95,16 @@ begin
   Result := Trim(PairingPage.Values[0]);
 end;
 
-{ On an update (already paired), skip the pairing page entirely. }
-function ShouldSkipPage(PageID: Integer): Boolean;
-begin
-  Result := (PageID = PairingPage.ID) and AlreadyConfigured;
-end;
-
+{ The page is always shown. A code is REQUIRED on a fresh PC, and OPTIONAL when
+  the PC is already connected (blank = keep current pairing). }
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if (CurPageID = PairingPage.ID) and (not AlreadyConfigured) then
+  if (CurPageID = PairingPage.ID) and (not AlreadyConfigured)
+     and (GetPairingCode('') = '') then
   begin
-    if GetPairingCode('') = '' then
-    begin
-      MsgBox('Please paste your pairing code to continue.', mbError, MB_OK);
-      Result := False;
-    end;
+    MsgBox('Please paste your pairing code to continue.', mbError, MB_OK);
+    Result := False;
   end;
 end;
 
@@ -121,9 +130,9 @@ begin
   begin
     ExePath := ExpandConstant('{app}\{#ExeName}');
 
-    { 1. First-time install: pair + configure (URL is baked into the exe).
-         Update: keep the existing pairing, just refresh the program. }
-    if not AlreadyConfigured then
+    { Pair when a code was entered (required on a fresh PC, optional re-pair on
+      an already-connected one). Blank on an already-connected PC = keep it. }
+    if (not AlreadyConfigured) or (GetPairingCode('') <> '') then
     begin
       if (not Exec(ExePath, '--setup --pair "' + GetPairingCode('') + '"',
           '', SW_HIDE, ewWaitUntilTerminated, Code)) or (Code <> 0) then
