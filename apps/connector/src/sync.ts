@@ -58,20 +58,24 @@ async function resolveCompany(
     throw new Error("No company is loaded in Tally. Open one and retry.");
   }
 
-  // Explicit override wins.
+  // Report the loaded companies to the API (also honors dashboard selection).
+  const activeGuid = await reportCompanies(cfg, companies);
+
+  // Explicit override wins — but if it isn't among the loaded companies, don't
+  // abort the whole sync; fall back so data still flows.
   if (cfg.companyGuid) {
     const match = companies.find((c) => c.guid === cfg.companyGuid);
-    if (!match) {
-      throw new Error(
-        `Configured COMPANY_GUID ${cfg.companyGuid} not found among loaded ` +
-          `companies: ${companies.map((c) => c.name).join(", ")}`
-      );
-    }
-    return match;
+    if (match) return match;
+    logger.warn(
+      {
+        configuredGuid: cfg.companyGuid,
+        loaded: companies.map((c) => c.name),
+      },
+      "Configured company not among loaded companies; falling back."
+    );
   }
 
-  // Report to the API and honor the dashboard's active selection.
-  const activeGuid = await reportCompanies(cfg, companies);
+  // Dashboard's active selection, else the first loaded company.
   if (activeGuid) {
     const match = companies.find((c) => c.guid === activeGuid);
     if (match) return match;

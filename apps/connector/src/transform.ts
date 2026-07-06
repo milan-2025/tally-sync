@@ -6,8 +6,24 @@ import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
  * so every accessor here is defensive.
  */
 
-/** Coerce Tally's numeric strings to a number. Handles "1,234.50 Cr" etc. */
+/**
+ * Unwrap a fast-xml-parser value. TallyPrime tags carry a TYPE attribute, so a
+ * value like `<ALTERID TYPE="Number">212</ALTERID>` parses to
+ * `{ "#text": 212, "@_TYPE": "Number" }`. We pull out `#text`; an element with
+ * only an attribute (e.g. an empty `<CLOSINGBALANCE TYPE="Amount"/>`) has no
+ * `#text`, so it reads as empty.
+ */
+function unwrap(raw: unknown): unknown {
+  if (raw != null && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    return "#text" in obj ? obj["#text"] : undefined;
+  }
+  return raw;
+}
+
+/** Coerce Tally's numeric values to a number. Handles "1,234.50 Cr" etc. */
 export function toNumber(raw: unknown): number {
+  raw = unwrap(raw);
   if (typeof raw === "number") return raw;
   if (raw == null) return 0;
   const s = String(raw).trim();
@@ -23,12 +39,8 @@ export function toNumber(raw: unknown): number {
 }
 
 export function toText(raw: unknown): string {
+  raw = unwrap(raw);
   if (raw == null) return "";
-  if (typeof raw === "object") {
-    // fast-xml-parser may wrap text as { "#text": "..." }
-    const t = (raw as Record<string, unknown>)["#text"];
-    return t == null ? "" : String(t).trim();
-  }
   return String(raw).trim();
 }
 
