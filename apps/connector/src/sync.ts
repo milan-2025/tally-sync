@@ -95,11 +95,23 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
     "Starting sync cycle"
   );
 
-  // --- Ledgers (delta by AlterID) ---
+  // --- Ledgers (full load on first sync, delta by AlterID afterwards) ---
   const allLedgers = await source.listLedgers(company.name);
-  const newLedgers = allLedgers.filter((l) => l.alterId > state.ledgerAlterId);
+  const firstLedgerSync = state.ledgerAlterId === 0;
+  const newLedgers = firstLedgerSync
+    ? allLedgers // initial full load — don't rely on AlterID being present
+    : allLedgers.filter((l) => l.alterId > state.ledgerAlterId);
+  logger.info(
+    {
+      company: company.name,
+      fetched: allLedgers.length,
+      toSync: newLedgers.length,
+      firstSync: firstLedgerSync,
+    },
+    "Ledgers"
+  );
   if (newLedgers.length > 0) {
-    const maxAlterId = Math.max(...newLedgers.map((l) => l.alterId));
+    const maxAlterId = Math.max(0, ...newLedgers.map((l) => l.alterId));
     const res = await pushBatch(cfg, {
       companyGuid: company.guid,
       companyName: company.name,
@@ -108,9 +120,10 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
       maxAlterId,
     });
     state.ledgerAlterId = Math.max(state.ledgerAlterId, maxAlterId);
-    logger.info(
-      { pushed: newLedgers.length, ...res },
-      "Synced ledgers"
+    logger.info({ pushed: newLedgers.length, ...res }, "Synced ledgers");
+  } else if (allLedgers.length === 0) {
+    logger.warn(
+      "Tally returned 0 ledgers. Check the correct company is loaded/selected and has data."
     );
   } else {
     logger.info("No new/changed ledgers");
@@ -125,11 +138,20 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
     tallyDate(from),
     tallyDate(to)
   );
-  const newVouchers = allVouchers.filter(
-    (v) => v.alterId > state.voucherAlterId
+  const firstVoucherSync = state.voucherAlterId === 0;
+  const newVouchers = firstVoucherSync
+    ? allVouchers
+    : allVouchers.filter((v) => v.alterId > state.voucherAlterId);
+  logger.info(
+    {
+      fetched: allVouchers.length,
+      toSync: newVouchers.length,
+      firstSync: firstVoucherSync,
+    },
+    "Vouchers"
   );
   if (newVouchers.length > 0) {
-    const maxAlterId = Math.max(...newVouchers.map((v) => v.alterId));
+    const maxAlterId = Math.max(0, ...newVouchers.map((v) => v.alterId));
     const res = await pushBatch(cfg, {
       companyGuid: company.guid,
       companyName: company.name,
@@ -138,10 +160,7 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
       maxAlterId,
     });
     state.voucherAlterId = Math.max(state.voucherAlterId, maxAlterId);
-    logger.info(
-      { pushed: newVouchers.length, ...res },
-      "Synced vouchers"
-    );
+    logger.info({ pushed: newVouchers.length, ...res }, "Synced vouchers");
   } else {
     logger.info("No new/changed vouchers");
   }

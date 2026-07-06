@@ -87,9 +87,10 @@ export async function POST(req: Request) {
       ? await upsertLedgers(orgId, companyGuid, records)
       : await upsertVouchers(orgId, companyGuid, records);
 
-  if (maxAlterId > 0) {
-    await advanceSyncState(orgId, companyGuid, entityType, maxAlterId);
-  }
+  // Always record that a sync happened (updates lastSyncedAt), even if the
+  // batch's maxAlterId is 0 — otherwise the dashboard shows "last sync never"
+  // despite data flowing in.
+  await advanceSyncState(orgId, companyGuid, entityType, Math.max(0, maxAlterId));
 
   const res: IngestResponse = {
     ok: true,

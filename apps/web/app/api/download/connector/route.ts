@@ -16,11 +16,17 @@ export const runtime = "nodejs";
  * Order: explicit override → release asset (via token if private) → releases page.
  */
 const REPO = process.env.CONNECTOR_REPO || "milan-2025/tally-sync";
-const ASSET = "TallySyncConnectorSetup.exe";
+const INSTALLER = "TallySyncConnectorSetup.exe";
+const RAW_EXE = "tally-sync-connector.exe";
 
-export async function GET() {
+export async function GET(req: Request) {
+  // ?file=exe serves the raw console exe (for --diagnose / --once); default is
+  // the installer.
+  const wantRaw = new URL(req.url).searchParams.get("file") === "exe";
+  const ASSET = wantRaw ? RAW_EXE : INSTALLER;
+
   const override = process.env.NEXT_PUBLIC_CONNECTOR_DOWNLOAD_URL;
-  if (override) return NextResponse.redirect(override);
+  if (override && !wantRaw) return NextResponse.redirect(override);
 
   const token = process.env.GITHUB_TOKEN;
   const baseHeaders: Record<string, string> = {

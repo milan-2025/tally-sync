@@ -91,6 +91,42 @@ export class TallyClient {
     const rows = extractCollection(data, "VOUCHER");
     return transformVouchers(rows);
   }
+
+  // --- Raw responses (for --diagnose): return Tally's XML verbatim so we can
+  //     inspect the actual structure when parsing yields nothing. ---
+  private async rawPost(xml: string): Promise<string> {
+    const res = await axios.post(this.baseUrl, xml, {
+      headers: { "Content-Type": "text/xml;charset=utf-8" },
+      timeout: 30_000,
+      responseType: "text",
+    });
+    return typeof res.data === "string" ? res.data : String(res.data);
+  }
+
+  rawCompanies(): Promise<string> {
+    return this.rawPost(
+      collectionRequest("List of Companies", "Company", [
+        "Name",
+        "Guid",
+        "StartingFrom",
+      ])
+    );
+  }
+
+  rawLedgers(companyName: string): Promise<string> {
+    return this.rawPost(
+      collectionRequest(
+        "List of Ledgers",
+        "Ledger",
+        ["Name", "Parent", "Guid", "AlterID", "ClosingBalance", "OpeningBalance"],
+        companyName
+      )
+    );
+  }
+
+  rawVouchers(companyName: string, fromDate: string, toDate: string): Promise<string> {
+    return this.rawPost(voucherCollectionRequest(companyName, fromDate, toDate));
+  }
 }
 
 // ---------------------------------------------------------------------------

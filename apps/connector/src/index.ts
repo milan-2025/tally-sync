@@ -8,6 +8,7 @@ import { ReauthRequiredError } from "./push.js";
 import { pairWithCode } from "./pairing.js";
 import { loadStore, clearToken } from "./store.js";
 import { runSetup } from "./setup.js";
+import { runDiagnostics } from "./diagnose.js";
 import { installService, uninstallService } from "./service.js";
 
 /**
@@ -56,6 +57,14 @@ async function main() {
   // --- Subcommands (Phase 3) ---
   if (argv.includes("--setup")) {
     await runSetup(cfg);
+    process.exit(0);
+  }
+  if (argv.includes("--diagnose")) {
+    // Resolve the API URL / company from the store if paired (optional).
+    const s = loadStore();
+    if (!cfg.apiBaseUrl) cfg.apiBaseUrl = s.apiBaseUrl || cfg.apiBaseUrl;
+    if (!cfg.companyGuid && s.companyGuid) cfg.companyGuid = s.companyGuid;
+    await runDiagnostics(cfg);
     process.exit(0);
   }
   if (argv.includes("--install-service")) {
