@@ -46,6 +46,15 @@ jobs:
         run: |
           $v = "${{ github.ref_name }}".TrimStart('v')
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "apps\connector\installer\tally-sync.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit $LASTEXITCODE" }
+
+      - name: List built artifacts
+        shell: pwsh
+        run: |
+          Write-Host "Contents of apps/connector/release:"
+          Get-ChildItem apps/connector/release -ErrorAction SilentlyContinue | Format-Table Name, Length
+          if (-not (Test-Path apps/connector/release/TallySyncConnectorSetup.exe)) { throw "Installer NOT built!" }
+          if (-not (Test-Path apps/connector/release/tally-sync-connector.exe)) { throw "Raw exe NOT built!" }
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
