@@ -58,7 +58,7 @@ export class TallyClient {
   }
 
   async listCompanies(): Promise<CompanyDTO[]> {
-    const xml = collectionRequest("List of Companies", "Company", [
+    const xml = collectionRequest("TallySyncCompanies", "Company", [
       "Name",
       "Guid",
       "StartingFrom",
@@ -69,7 +69,7 @@ export class TallyClient {
 
   async listLedgers(companyName: string): Promise<LedgerDTO[]> {
     const xml = collectionRequest(
-      "List of Ledgers",
+      "TallySyncLedgers",
       "Ledger",
       ["Name", "Parent", "Guid", "AlterID", "ClosingBalance", "OpeningBalance"],
       companyName
@@ -101,7 +101,7 @@ export class TallyClient {
 
   rawCompanies(): Promise<string> {
     return this.rawPost(
-      collectionRequest("List of Companies", "Company", [
+      collectionRequest("TallySyncCompanies", "Company", [
         "Name",
         "Guid",
         "StartingFrom",
@@ -112,7 +112,7 @@ export class TallyClient {
   rawLedgers(companyName: string): Promise<string> {
     return this.rawPost(
       collectionRequest(
-        "List of Ledgers",
+        "TallySyncLedgers",
         "Ledger",
         ["Name", "Parent", "Guid", "AlterID", "ClosingBalance", "OpeningBalance"],
         companyName
@@ -129,6 +129,15 @@ export class TallyClient {
 // XML request builders
 // ---------------------------------------------------------------------------
 
+/**
+ * Build a Tally "Export Collection" request with an explicit FETCH list.
+ *
+ * IMPORTANT: `id` (the collection NAME/ID) must NOT match a Tally built-in
+ * collection name like "List of Ledgers" or "List of Companies". When it does,
+ * Tally intermittently serves its own built-in collection — which returns names
+ * only and IGNORES our FETCH — so GUID/AlterID/balances come back empty and sync
+ * silently breaks. Always use a unique, app-prefixed name (e.g. TallySyncLedgers).
+ */
 function collectionRequest(
   id: string,
   type: string,
