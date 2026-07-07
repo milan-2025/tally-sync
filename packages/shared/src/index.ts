@@ -132,21 +132,35 @@ export interface WriteVoucherPayload {
   lines: VoucherLineInput[];
 }
 
-export type WriteCommandKind = "voucher.create";
+/** Which kind of master a ledger-create represents (drives the Tally group). */
+export type MasterKind = "customer" | "supplier" | "bank" | "expense" | "ledger";
+
+/** Normalized master (a Tally ledger under a group) the app queues. */
+export interface WriteLedgerPayload {
+  masterKind: MasterKind;
+  name: string;
+  parent: string; // Tally group, e.g. "Sundry Debtors"
+  billwise?: boolean;
+  openingBalance?: number; // signed: > 0 Dr, < 0 Cr; omitted/0 = none
+}
+
+export type WriteCommandKind = "voucher.create" | "ledger.create";
 export type WriteCommandStatus =
   | "pending"
   | "applied"
   | "failed"
   | "canceled";
 
-/** A queued write, as the connector receives it. */
-export interface WriteCommandDTO {
+interface WriteCommandBase {
   commandId: string;
   companyGuid: string;
   companyName: string;
-  kind: WriteCommandKind;
-  payload: WriteVoucherPayload;
 }
+
+/** A queued write, as the connector receives it (discriminated by `kind`). */
+export type WriteCommandDTO =
+  | (WriteCommandBase & { kind: "voucher.create"; payload: WriteVoucherPayload })
+  | (WriteCommandBase & { kind: "ledger.create"; payload: WriteLedgerPayload });
 
 /** Result of applying one command into Tally (connector → server). */
 export interface CommandAckItem {
@@ -170,6 +184,12 @@ export interface PendingCommandsResponse {
 export interface CreateVoucherRequest {
   companyGuid: string;
   payload: WriteVoucherPayload;
+}
+
+/** Dashboard → POST /api/commands/ledgers (create a master/ledger command). */
+export interface CreateLedgerRequest {
+  companyGuid: string;
+  payload: WriteLedgerPayload;
 }
 
 /** Overview KPIs for the dashboard home. */

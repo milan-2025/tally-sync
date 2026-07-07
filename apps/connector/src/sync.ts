@@ -4,6 +4,7 @@ import type {
   CompanyDTO,
   LedgerDTO,
   VoucherDTO,
+  WriteLedgerPayload,
   WriteVoucherPayload,
 } from "@tally-sync/shared";
 import type { Config } from "./config.js";
@@ -25,6 +26,10 @@ export interface TallySource {
   importVoucher(
     companyName: string,
     payload: WriteVoucherPayload
+  ): Promise<ImportResult>;
+  importLedger(
+    companyName: string,
+    payload: WriteLedgerPayload
   ): Promise<ImportResult>;
 }
 

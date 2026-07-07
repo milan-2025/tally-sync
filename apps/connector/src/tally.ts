@@ -4,6 +4,7 @@ import type {
   CompanyDTO,
   LedgerDTO,
   VoucherDTO,
+  WriteLedgerPayload,
   WriteVoucherPayload,
 } from "@tally-sync/shared";
 import {
@@ -106,19 +107,12 @@ export class TallyClient {
   }
 
   /**
-   * Create a voucher in Tally via an Import Data request. Tally assigns the
-   * voucher number and GUID. Returns a parsed result; a Tally-side rejection
-   * (unbalanced, missing ledger, …) comes back as `ok: false` with `error`,
-   * while an unreachable Tally throws (so the caller can retry, not fail).
+   * POST an Import Data request and parse Tally's result. A Tally-side rejection
+   * (unbalanced, missing ledger, bad field, …) comes back as `ok: false` with
+   * `error`; an unreachable Tally throws so the caller can retry, not fail.
    */
-  async importVoucher(
-    companyName: string,
-    payload: WriteVoucherPayload
-  ): Promise<ImportResult> {
-    const xml = voucherImportRequest(companyName, payload);
-    logger.debug({ xml }, "Voucher import XML request");
-
-    // Use rawPost to capture the raw Tally response for debugging
+  private async runImport(xml: string): Promise<ImportResult> {
+    logger.debug({ xml }, "Import XML request");
     let rawResponse: string;
     try {
       const res = await axios.post(this.baseUrl, xml, {
@@ -136,7 +130,7 @@ export class TallyClient {
       }
       throw err;
     }
-    logger.info({ rawResponse }, "Tally import raw response");
+    logger.debug({ rawResponse }, "Tally import raw response");
 
     const data = parser.parse(rawResponse);
     const created = toNumber(findFirst(data, "CREATED"));
@@ -146,7 +140,7 @@ export class TallyClient {
     const lineError = toText(findFirst(data, "LINEERROR"));
     const lastVchId = toText(findFirst(data, "LASTVCHID")) || undefined;
     const ok = errors === 0 && exceptions === 0 && created + altered >= 1;
-    logger.info({ created, altered, errors, exceptions, lineError, lastVchId, ok }, "Voucher import result");
+    logger.info({ created, altered, errors, exceptions, lineError, ok }, "Import result");
     return {
       ok,
       created,
@@ -155,8 +149,18 @@ export class TallyClient {
       error: ok
         ? undefined
         : lineError ||
-          `Tally rejected the voucher (errors=${errors}, exceptions=${exceptions})`,
+          `Tally rejected the import (errors=${errors}, exceptions=${exceptions})`,
     };
+  }
+
+  /** Create a voucher. Tally assigns the voucher number and GUID. */
+  importVoucher(companyName: string, payload: WriteVoucherPayload): Promise<ImportResult> {
+    return this.runImport(voucherImportRequest(companyName, payload));
+  }
+
+  /** Create a master (a ledger under a group: customer/supplier/bank/…). */
+  importLedger(companyName: string, payload: WriteLedgerPayload): Promise<ImportResult> {
+    return this.runImport(ledgerImportRequest(companyName, payload));
   }
 
   // --- Raw responses (for --diagnose): return Tally's XML verbatim so we can
@@ -328,6 +332,42 @@ function voucherImportRequest(
           <NARRATION>${escapeXml(payload.narration ?? "")}</NARRATION>
           ${lines}
         </VOUCHER>
+      </TALLYMESSAGE>
+    </REQUESTDATA>
+  </IMPORTDATA></BODY>
+</ENVELOPE>`;
+}
+
+/**
+ * Build an Import Data request for a master (a ledger under a group). Verified
+ * against a live TallyPrime: NAME.LIST is required, and OPENINGBALANCE is signed
+ * (negative = Cr). Re-creating an existing name ALTERs it (no duplicate).
+ */
+function ledgerImportRequest(
+  companyName: string,
+  payload: WriteLedgerPayload
+): string {
+  const name = escapeXml(payload.name);
+  const ob = payload.openingBalance;
+  const obLine =
+    ob != null && ob !== 0 ? `<OPENINGBALANCE>${ob}</OPENINGBALANCE>` : "";
+  return `<ENVELOPE>
+  <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
+  <BODY><IMPORTDATA>
+    <REQUESTDESC>
+      <REPORTNAME>All Masters</REPORTNAME>
+      <STATICVARIABLES>
+        <SVCURRENTCOMPANY>${escapeXml(companyName)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+    </REQUESTDESC>
+    <REQUESTDATA>
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <LEDGER NAME="${name}" ACTION="Create">
+          <NAME.LIST><NAME>${name}</NAME></NAME.LIST>
+          <PARENT>${escapeXml(payload.parent)}</PARENT>
+          <ISBILLWISEON>${payload.billwise ? "Yes" : "No"}</ISBILLWISEON>
+          ${obLine}
+        </LEDGER>
       </TALLYMESSAGE>
     </REQUESTDATA>
   </IMPORTDATA></BODY>

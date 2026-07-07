@@ -2,6 +2,7 @@ import type {
   CompanyDTO,
   LedgerDTO,
   VoucherDTO,
+  WriteLedgerPayload,
   WriteVoucherPayload,
 } from "@tally-sync/shared";
 import type { ImportResult } from "./tally.js";
@@ -50,6 +51,13 @@ export class MockTallyClient {
   ): Promise<ImportResult> {
     // No real Tally in mock mode — pretend the create succeeded.
     return { ok: true, created: 1, altered: 0, lastVchId: `mock-${Date.now()}` };
+  }
+
+  async importLedger(
+    _companyName: string,
+    _payload: WriteLedgerPayload
+  ): Promise<ImportResult> {
+    return { ok: true, created: 1, altered: 0 };
   }
 
   async listVouchers(): Promise<VoucherDTO[]> {

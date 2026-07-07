@@ -16,7 +16,7 @@ export default async function VouchersPage() {
   const [ledgers, recent] = active
     ? await Promise.all([
         listLedgers(tenant.orgId, active.companyGuid),
-        listRecentCommands(tenant.orgId, active.companyGuid),
+        listRecentCommands(tenant.orgId, active.companyGuid, "voucher.create"),
       ])
     : [[], []];
 

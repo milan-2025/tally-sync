@@ -90,21 +90,25 @@ async function applyOne(
   command: WriteCommandDTO,
   applied: Set<string>
 ): Promise<CommandAckItem | null> {
+  const { commandId } = command;
   // Already applied but not yet acked (e.g. a prior crash) → just re-ack.
-  if (applied.has(command.commandId)) {
-    return { commandId: command.commandId, status: "applied" };
-  }
-
-  if (command.kind !== "voucher.create") {
-    return {
-      commandId: command.commandId,
-      status: "failed",
-      error: `Unsupported command kind: ${command.kind}`,
-    };
+  if (applied.has(commandId)) {
+    return { commandId, status: "applied" };
   }
 
   try {
-    const result = await source.importVoucher(command.companyName, command.payload);
+    let result: Awaited<ReturnType<TallySource["importVoucher"]>>;
+    if (command.kind === "voucher.create") {
+      result = await source.importVoucher(command.companyName, command.payload);
+    } else if (command.kind === "ledger.create") {
+      result = await source.importLedger(command.companyName, command.payload);
+    } else {
+      return {
+        commandId,
+        status: "failed",
+        error: `Unsupported command kind: ${(command as { kind: string }).kind}`,
+      };
+    }
     if (result.ok) {
       applied.add(command.commandId);
       return {

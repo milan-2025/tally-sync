@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import type {
   CommandAckItem,
   WriteCommandDTO,
+  WriteCommandKind,
+  WriteLedgerPayload,
   WriteVoucherPayload,
 } from "@tally-sync/shared";
 import { connectToDatabase } from "@/lib/mongodb";
@@ -24,18 +26,19 @@ export interface CommandView {
   companyName: string;
   kind: string;
   status: string;
-  payload: WriteVoucherPayload;
+  payload: WriteVoucherPayload | WriteLedgerPayload;
   lastError: string | null;
   createdAt: string;
   appliedAt: string | null;
 }
 
-/** Enqueue a voucher-create command for a company owned by this org. */
-export async function createVoucherCommand(
+/** Enqueue a command for a company owned by this org. Shared by all kinds. */
+async function enqueue(
   tenantId: string,
   userId: string,
   companyGuid: string,
-  payload: WriteVoucherPayload
+  kind: WriteCommandKind,
+  payload: WriteVoucherPayload | WriteLedgerPayload
 ): Promise<{ ok: true; commandId: string } | { ok: false; error: string }> {
   await connectToDatabase();
   const orgId = oid(tenantId);
@@ -50,12 +53,30 @@ export async function createVoucherCommand(
     companyGuid,
     companyName: company.companyName,
     commandId,
-    kind: "voucher.create",
+    kind,
     payload,
     status: "pending",
     createdBy: oid(userId),
   });
   return { ok: true, commandId };
+}
+
+export function createVoucherCommand(
+  tenantId: string,
+  userId: string,
+  companyGuid: string,
+  payload: WriteVoucherPayload
+) {
+  return enqueue(tenantId, userId, companyGuid, "voucher.create", payload);
+}
+
+export function createLedgerCommand(
+  tenantId: string,
+  userId: string,
+  companyGuid: string,
+  payload: WriteLedgerPayload
+) {
+  return enqueue(tenantId, userId, companyGuid, "ledger.create", payload);
 }
 
 /** Pending commands for a connector to apply, oldest first (FIFO). */
@@ -74,9 +95,9 @@ export async function listPendingCommands(
     commandId: d.commandId,
     companyGuid: d.companyGuid,
     companyName: d.companyName,
-    kind: d.kind as WriteCommandDTO["kind"],
-    payload: d.payload as WriteVoucherPayload,
-  }));
+    kind: d.kind,
+    payload: d.payload,
+  })) as WriteCommandDTO[];
 }
 
 /** Apply the connector's acks (status + tally result / error). */
@@ -105,14 +126,16 @@ export async function ackCommands(
   return updated;
 }
 
-/** Recent commands for the dashboard status list. */
+/** Recent commands for the dashboard status list, optionally filtered by kind. */
 export async function listRecentCommands(
   tenantId: string,
-  companyGuid?: string
+  companyGuid?: string,
+  kind?: WriteCommandKind
 ): Promise<CommandView[]> {
   await connectToDatabase();
   const filter: Record<string, unknown> = { orgId: oid(tenantId) };
   if (companyGuid) filter.companyGuid = companyGuid;
+  if (kind) filter.kind = kind;
   const docs = await WriteCommand.find(filter)
     .sort({ createdAt: -1 })
     .limit(25)
@@ -124,7 +147,7 @@ export async function listRecentCommands(
     companyName: d.companyName,
     kind: d.kind,
     status: d.status,
-    payload: d.payload as WriteVoucherPayload,
+    payload: d.payload as WriteVoucherPayload | WriteLedgerPayload,
     lastError: d.lastError ?? null,
     createdAt: d.createdAt.toISOString(),
     appliedAt: d.appliedAt?.toISOString() ?? null,

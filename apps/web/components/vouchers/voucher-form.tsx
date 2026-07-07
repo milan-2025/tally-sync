@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, Loader2, CheckCircle2, XCircle, Clock } from "lucide-react";
-import type { VoucherKind } from "@tally-sync/shared";
+import type { VoucherKind, WriteVoucherPayload } from "@tally-sync/shared";
 import type { CommandView } from "@/lib/repo/commands";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -250,20 +250,19 @@ export function VoucherForm({
             </p>
           ) : (
             recentCommands.map((c) => {
-              const amt = (c.payload.lines || [])
+              const p = c.payload as WriteVoucherPayload;
+              const amt = (p.lines || [])
                 .filter((l) => l.drCr === "dr")
                 .reduce((s, l) => s + l.amount, 0);
               return (
                 <div key={c.id} className="rounded-lg border px-3 py-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium">
-                      {c.payload.voucherKind}
-                    </span>
+                    <span className="text-sm font-medium">{p.voucherKind}</span>
                     <StatusBadge status={c.status} />
                   </div>
                   <div className="mt-0.5 flex items-center justify-between text-xs text-muted-foreground">
                     <span>
-                      {c.payload.date} · ₹{amt.toFixed(2)}
+                      {p.date} · ₹{amt.toFixed(2)}
                     </span>
                     <span>{formatRelativeTime(c.createdAt)}</span>
                   </div>
