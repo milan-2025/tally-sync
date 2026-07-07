@@ -32,6 +32,25 @@ const PRESETS: Record<
 };
 const KINDS = Object.keys(PRESETS) as MasterKind[];
 
+// The six nominal (P&L) primary groups — verified live against Tally to never
+// carry an opening balance — plus Tally's alias names. Anything else (incl. the
+// deceptively-named "Misc. Expenses (ASSET)") does carry one, so we only hide
+// the field for a group we're 100% sure about.
+const NOMINAL_GROUPS = new Set(
+  [
+    "Direct Expenses",
+    "Expenses (Direct)",
+    "Indirect Expenses",
+    "Expenses (Indirect)",
+    "Direct Incomes",
+    "Income (Direct)",
+    "Indirect Incomes",
+    "Income (Indirect)",
+    "Sales Accounts",
+    "Purchase Accounts",
+  ].map((g) => g.toLowerCase())
+);
+
 export function MasterForm({
   companyGuid,
   companyName,
@@ -55,9 +74,9 @@ export function MasterForm({
   const preset = PRESETS[kind];
   const parent = preset.groupEditable ? group.trim() : preset.parent;
   const canSubmit = !!companyGuid && !!name.trim() && !!parent && !busy;
-  // Tally carries opening balances only on balance-sheet accounts, never on
-  // income/expense (nominal) ledgers. Hide it for expense heads.
-  const showOpeningBalance = kind !== "expense";
+  // Show opening balance only once a group is chosen and it's not one of the
+  // groups we know for certain can't carry one (nominal / P&L).
+  const showOpeningBalance = !!parent && !NOMINAL_GROUPS.has(parent.toLowerCase());
 
   async function submit() {
     if (!companyGuid) return;
@@ -185,11 +204,6 @@ export function MasterForm({
                     onChange={(e) => setOpeningAmount(e.target.value)}
                   />
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Only balance-sheet accounts (debtors, creditors, banks, assets,
-                  liabilities) carry an opening balance — income/expense ledgers
-                  ignore it.
-                </p>
               </div>
             )}
           </div>
