@@ -62,6 +62,8 @@ export interface DeviceDoc {
   label: string;
   lastSeenAt: Date | null;
   revokedAt: Date | null;
+  /** Set when the dashboard requests a full resync; the connector acts on it once. */
+  resyncRequestedAt: Date | null;
   createdAt: Date;
 }
 
@@ -71,6 +73,7 @@ const DeviceSchema = new Schema<DeviceDoc>({
   label: { type: String, default: "Connector" },
   lastSeenAt: { type: Date, default: null },
   revokedAt: { type: Date, default: null },
+  resyncRequestedAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now },
 });
 

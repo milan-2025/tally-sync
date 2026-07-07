@@ -103,6 +103,13 @@ export interface CompaniesReportRequest {
 
 export interface CompaniesReportResponse {
   activeCompanyGuid: string | null;
+  /**
+   * When set, the dashboard has requested a full resync for this connector.
+   * The connector compares it to its locally-acked value; if newer, it zeroes
+   * its AlterID watermarks for a one-time full reload, then records the ack so
+   * it doesn't loop. ISO timestamp or null.
+   */
+  resyncRequestedAt: string | null;
 }
 
 /** Overview KPIs for the dashboard home. */

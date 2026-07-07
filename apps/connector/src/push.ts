@@ -88,7 +88,7 @@ export async function pushBatch(
 export async function reportCompanies(
   cfg: Config,
   companies: CompanyDTO[]
-): Promise<string | null> {
+): Promise<CompaniesReportResponse> {
   const url = `${cfg.apiBaseUrl.replace(/\/$/, "")}/api/companies`;
   const body: CompaniesReportRequest = { companies };
   try {
@@ -99,7 +99,7 @@ export async function reportCompanies(
       },
       timeout: 30_000,
     });
-    return res.data.activeCompanyGuid;
+    return res.data;
   } catch (err) {
     const e = err as AxiosError;
     if (e.response?.status === 401) {
@@ -108,7 +108,7 @@ export async function reportCompanies(
       );
     }
     logger.warn({ err: e.message }, "Could not report companies (continuing)");
-    return null;
+    return { activeCompanyGuid: null, resyncRequestedAt: null };
   }
 }
 

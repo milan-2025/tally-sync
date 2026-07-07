@@ -16,6 +16,9 @@ release
 .sync-state.json
 .connector-config.json
 
+# connector --diagnose output (raw Tally XML dumps)
+diag-*.xml
+
 # misc
 .DS_Store
 

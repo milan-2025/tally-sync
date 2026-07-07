@@ -62,31 +62,40 @@ var
   PairingPage: TInputQueryWizardPage;
   AlreadyConfigured: Boolean;
 
-{ Has this PC been paired before? (config persists in %ProgramData%\TallySync) }
+{ Has this PC been paired before? Config persists in %ProgramData%\TallySync.
+  We require an actual deviceToken in the file, not just its presence, so a
+  half-written/empty config doesn't cause us to skip pairing on a fresh PC. }
 function IsConfigured(): Boolean;
+var
+  Path: String;
+  Content: AnsiString;
 begin
-  Result := FileExists(
-    ExpandConstant('{commonappdata}\TallySync\.connector-config.json'));
+  Result := False;
+  Path := ExpandConstant('{commonappdata}\TallySync\.connector-config.json');
+  if FileExists(Path) and LoadStringFromFile(Path, Content) then
+    Result := Pos('"deviceToken"', Content) > 0;
 end;
 
 procedure InitializeWizard;
-var
-  Prompt: String;
 begin
   AlreadyConfigured := IsConfigured();
-  if AlreadyConfigured then
-    Prompt :=
-      'This computer is already connected to Tally Sync.' + #13#10 +
-      '- Leave the box BLANK to keep the current connection (just update the app).' + #13#10 +
-      '- Or paste a NEW pairing code to connect it to a different account/company.'
-  else
-    Prompt :=
-      'In your Tally Sync dashboard, open the Connectors page, click ' +
-      '"Generate pairing code", and paste the code below. It links this ' +
-      'computer to your organization.';
+  { The pairing page is shown only on a fresh (never-paired) PC. On an update it
+    is skipped entirely (see ShouldSkipPage), so we only build the first-run
+    prompt here. }
   PairingPage := CreateInputQueryPage(wpWelcome,
-    'Connect to your dashboard', 'Enter your pairing code', Prompt);
+    'Connect to your dashboard', 'Enter your pairing code',
+    'In your Tally Sync dashboard, open the Connectors page, click ' +
+    '"Generate pairing code", and paste the code below. It links this ' +
+    'computer to your organization.');
   PairingPage.Add('Pairing code (e.g. TALLY-XXXX-XXX):', False);
+end;
+
+{ Skip the pairing page on an already-connected PC — an update should be
+  frictionless. To connect this PC to a different account/company later, use
+  Start Menu -> "Reconfigure Tally Sync" (it offers to re-pair). }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = PairingPage.ID) and AlreadyConfigured;
 end;
 
 function GetPairingCode(Param: String): String;
@@ -94,8 +103,8 @@ begin
   Result := Trim(PairingPage.Values[0]);
 end;
 
-{ The page is always shown. A code is REQUIRED on a fresh PC, and OPTIONAL when
-  the PC is already connected (blank = keep current pairing). }
+{ On a fresh PC the pairing page is shown and a code is REQUIRED. On an update
+  the page is skipped (ShouldSkipPage), so this guard only fires first-time. }
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { CompaniesReportResponse } from "@tally-sync/shared";
 import { getDeviceTenant, getSessionTenant } from "@/lib/tenant";
 import { reportCompanies, listCompanies } from "@/lib/repo/companies";
+import { getDeviceResyncRequestedAt } from "@/lib/repo/devices";
 
 export const runtime = "nodejs";
 
@@ -39,7 +40,11 @@ export async function POST(req: Request) {
     tenant.deviceId,
     parsed.data.companies
   );
-  const res: CompaniesReportResponse = { activeCompanyGuid };
+  const resyncRequestedAt = await getDeviceResyncRequestedAt(
+    tenant.orgId,
+    tenant.deviceId
+  );
+  const res: CompaniesReportResponse = { activeCompanyGuid, resyncRequestedAt };
   return NextResponse.json(res);
 }
 

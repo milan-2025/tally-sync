@@ -12,6 +12,7 @@ import {
   ShieldX,
   Circle,
   Clock,
+  RefreshCw,
 } from "lucide-react";
 import type { DeviceView } from "@/lib/repo/devices";
 import type { CompanyView } from "@/lib/repo/companies";
@@ -67,6 +68,17 @@ export function ConnectorsClient({
     if (!confirm("Revoke this connector? It will stop syncing immediately.")) return;
     setBusyId(id);
     const res = await fetch("/api/devices/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: id }),
+    });
+    setBusyId(null);
+    if (res.ok) router.refresh();
+  }
+
+  async function resync(id: string) {
+    setBusyId(id);
+    const res = await fetch("/api/devices/resync", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deviceId: id }),
@@ -224,6 +236,10 @@ export function ConnectorsClient({
             <div className="divide-y border-t">
               {devices.map((d) => {
                 const revoked = !!d.revokedAt;
+                // Requested but the connector hasn't reported back since → pending.
+                const resyncPending =
+                  !!d.resyncRequestedAt &&
+                  (!d.lastSeenAt || d.lastSeenAt < d.resyncRequestedAt);
                 return (
                   <div
                     key={d.id}
@@ -237,6 +253,9 @@ export function ConnectorsClient({
                         ) : (
                           <Badge variant="success">Active</Badge>
                         )}
+                        {!revoked && resyncPending && (
+                          <Badge variant="secondary">Resync pending</Badge>
+                        )}
                       </div>
                       <div className="mt-0.5 text-xs text-muted-foreground">
                         Last seen {formatRelativeTime(d.lastSeenAt)} · paired{" "}
@@ -244,20 +263,36 @@ export function ConnectorsClient({
                       </div>
                     </div>
                     {!revoked && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => revoke(d.id)}
-                        disabled={busyId === d.id}
-                        className="text-destructive hover:text-destructive"
-                      >
-                        {busyId === d.id ? (
-                          <Loader2 className="size-4 animate-spin" />
-                        ) : (
-                          <ShieldX className="size-4" />
-                        )}
-                        Revoke
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => resync(d.id)}
+                          disabled={busyId === d.id || resyncPending}
+                          title="Force a full reload of this connector's data"
+                        >
+                          {busyId === d.id ? (
+                            <Loader2 className="size-4 animate-spin" />
+                          ) : (
+                            <RefreshCw className="size-4" />
+                          )}
+                          {resyncPending ? "Requested" : "Resync"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => revoke(d.id)}
+                          disabled={busyId === d.id}
+                          className="text-destructive hover:text-destructive"
+                        >
+                          {busyId === d.id ? (
+                            <Loader2 className="size-4 animate-spin" />
+                          ) : (
+                            <ShieldX className="size-4" />
+                          )}
+                          Revoke
+                        </Button>
+                      </div>
                     )}
                   </div>
                 );
