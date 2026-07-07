@@ -122,8 +122,8 @@ export default async function OverviewPage() {
               tone="default"
             />
             <StatCard
-              label="Today's Payments"
-              value={formatCurrency(s.todayPayments)}
+              label="Today's Expenses"
+              value={formatCurrency(s.todayExpenses)}
               icon={Receipt}
               tone="default"
             />

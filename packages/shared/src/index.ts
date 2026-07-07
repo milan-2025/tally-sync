@@ -5,7 +5,7 @@
  */
 
 /** Entity types the connector can sync. */
-export type EntityType = "ledger" | "voucher";
+export type EntityType = "ledger" | "voucher" | "group";
 
 /** A Tally company as reported by "List of Companies". Identified by GUID. */
 export interface CompanyDTO {
@@ -24,6 +24,26 @@ export interface LedgerDTO {
   alterId: number;
 }
 
+/**
+ * A Tally group (account group). `parent` links up the hierarchy; the flags let
+ * us classify any ledger by nature: `isRevenue` = P&L (income/expense),
+ * `isDeemedPositive` = debit-nature (asset/expense) vs credit-nature.
+ */
+export interface GroupDTO {
+  tallyGuid: string;
+  name: string;
+  parent: string;
+  isRevenue: boolean;
+  isDeemedPositive: boolean;
+  alterId: number;
+}
+
+/** One ledger line of a voucher. `amount` is Dr-positive (our convention). */
+export interface VoucherEntry {
+  ledgerName: string;
+  amount: number;
+}
+
 /** A single voucher (Day Book style). `alterId` drives delta sync. */
 export interface VoucherDTO {
   tallyGuid: string;
@@ -34,12 +54,15 @@ export interface VoucherDTO {
   amount: number;
   narration: string;
   alterId: number;
+  /** Ledger lines that make up the voucher (Dr positive, Cr negative). */
+  entries: VoucherEntry[];
 }
 
 /** Discriminated union of a batch of records the connector pushes. */
 export type IngestBatch =
   | { entityType: "ledger"; records: LedgerDTO[] }
-  | { entityType: "voucher"; records: VoucherDTO[] };
+  | { entityType: "voucher"; records: VoucherDTO[] }
+  | { entityType: "group"; records: GroupDTO[] };
 
 /**
  * The payload POSTed to `/api/ingest`. `tenantId` is a convenience only — the
@@ -51,7 +74,7 @@ export interface PushPayload {
   companyGuid: string;
   companyName: string;
   entityType: EntityType;
-  records: LedgerDTO[] | VoucherDTO[];
+  records: LedgerDTO[] | VoucherDTO[] | GroupDTO[];
   /** Highest AlterID contained in this batch; advances the sync watermark. */
   maxAlterId: number;
 }
@@ -205,10 +228,11 @@ export interface OverviewSummary {
   cashAndBank: number;
   totalReceivables: number;
   totalPayables: number;
-  /** Today's activity, summed from voucher totals by type. */
+  /** Today's activity. Sales/purchases from voucher totals; expenses from
+   * line items hitting expense-nature ledgers. */
   todaySales: number;
   todayPurchases: number;
-  todayPayments: number;
+  todayExpenses: number;
   /** Profit & Loss, derived from income/expense ledger balances. */
   income: number;
   expense: number;

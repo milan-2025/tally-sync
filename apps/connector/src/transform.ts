@@ -1,4 +1,10 @@
-import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
+import type {
+  CompanyDTO,
+  GroupDTO,
+  LedgerDTO,
+  VoucherDTO,
+  VoucherEntry,
+} from "@tally-sync/shared";
 
 /**
  * Version-agnostic parsing of TallyPrime XML.
@@ -103,6 +109,8 @@ function field(record: unknown, candidates: string[]): unknown {
 const fieldNum = (record: unknown, ...c: string[]) => toNumber(field(record, c));
 const fieldBalance = (record: unknown, ...c: string[]) => toBalance(field(record, c));
 const fieldText = (record: unknown, ...c: string[]) => toText(field(record, c));
+const fieldBool = (record: unknown, ...c: string[]) =>
+  /^(yes|true|1)$/i.test(toText(field(record, c)));
 
 /** Recursively collect every element with the given tag (case-insensitive). */
 function findElements(node: unknown, tag: string): unknown[] {
@@ -217,6 +225,23 @@ function extractVoucherAmount(v: unknown): number {
   return 0;
 }
 
+/** The voucher's ledger lines, with amounts flipped to our Dr-positive convention. */
+function extractVoucherEntries(v: unknown): VoucherEntry[] {
+  const out: VoucherEntry[] = [];
+  if (v && typeof v === "object") {
+    const obj = v as Record<string, unknown>;
+    for (const key of ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"]) {
+      for (const e of asArray(obj[key])) {
+        const ledgerName = fieldText(e, "LEDGERNAME");
+        if (!ledgerName) continue;
+        // Tally native AMOUNT is Dr-negative; flip to our Dr-positive convention.
+        out.push({ ledgerName, amount: -fieldNum(e, "AMOUNT") });
+      }
+    }
+  }
+  return out;
+}
+
 export function transformVouchers(raw: unknown[]): VoucherDTO[] {
   return asArray(raw)
     .map((v) => {
@@ -237,7 +262,24 @@ export function transformVouchers(raw: unknown[]): VoucherDTO[] {
         amount: extractVoucherAmount(v),
         narration: fieldText(v, "NARRATION"),
         alterId: fieldNum(v, "ALTERID"),
+        entries: extractVoucherEntries(v),
       };
     })
     .filter((v) => v.tallyGuid);
+}
+
+export function transformGroups(raw: unknown[]): GroupDTO[] {
+  return asArray(raw)
+    .map((g) => {
+      const name = extractName(g);
+      return {
+        tallyGuid: fieldText(g, "GUID") || name,
+        name,
+        parent: fieldText(g, "PARENT"),
+        isRevenue: fieldBool(g, "ISREVENUE"),
+        isDeemedPositive: fieldBool(g, "ISDEEMEDPOSITIVE"),
+        alterId: fieldNum(g, "ALTERID"),
+      };
+    })
+    .filter((g) => g.name);
 }

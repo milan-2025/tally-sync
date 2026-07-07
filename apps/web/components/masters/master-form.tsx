@@ -55,11 +55,14 @@ export function MasterForm({
   companyGuid,
   companyName,
   groupOptions,
+  nominalGroups,
   recentCommands,
 }: {
   companyGuid: string | null;
   companyName: string | null;
   groupOptions: string[];
+  /** Groups (incl. custom sub-groups) that are nominal/P&L — from synced groups. */
+  nominalGroups: string[];
   recentCommands: CommandView[];
 }) {
   const router = useRouter();
@@ -74,9 +77,13 @@ export function MasterForm({
   const preset = PRESETS[kind];
   const parent = preset.groupEditable ? group.trim() : preset.parent;
   const canSubmit = !!companyGuid && !!name.trim() && !!parent && !busy;
-  // Show opening balance only once a group is chosen and it's not one of the
-  // groups we know for certain can't carry one (nominal / P&L).
-  const showOpeningBalance = !!parent && !NOMINAL_GROUPS.has(parent.toLowerCase());
+  // Nominal (P&L) groups can't carry an opening balance. Merge the standard set
+  // with the company's actual nominal groups (covers custom sub-groups).
+  const nominalSet = new Set([
+    ...NOMINAL_GROUPS,
+    ...nominalGroups.map((g) => g.toLowerCase()),
+  ]);
+  const showOpeningBalance = !!parent && !nominalSet.has(parent.toLowerCase());
 
   async function submit() {
     if (!companyGuid) return;

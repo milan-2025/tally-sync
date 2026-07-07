@@ -4,6 +4,7 @@ import type {
   CompaniesReportRequest,
   CompaniesReportResponse,
   EntityType,
+  GroupDTO,
   IngestResponse,
   LedgerDTO,
   VoucherDTO,
@@ -26,7 +27,7 @@ export async function pushBatch(
     companyGuid: string;
     companyName: string;
     entityType: EntityType;
-    records: LedgerDTO[] | VoucherDTO[];
+    records: LedgerDTO[] | VoucherDTO[] | GroupDTO[];
     maxAlterId: number;
   }
 ): Promise<IngestResponse> {

@@ -1,11 +1,12 @@
 import mongoose from "mongoose";
-import type { LedgerDTO, VoucherDTO } from "@tally-sync/shared";
+import type { GroupDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
 import { connectToDatabase } from "@/lib/mongodb";
 import {
   Ledger,
   Voucher,
   SyncState,
   TallyCompany,
+  TallyGroup,
 } from "@/lib/models";
 
 /**
@@ -59,6 +60,41 @@ export async function upsertLedgers(
   return { upserted: res.upsertedCount, modified: res.modifiedCount };
 }
 
+/** Upsert a batch of groups for one org+company, keyed on the unique index. */
+export async function upsertGroups(
+  tenantId: string,
+  companyGuid: string,
+  records: GroupDTO[]
+): Promise<IngestResult> {
+  await connectToDatabase();
+  if (records.length === 0) return { upserted: 0, modified: 0 };
+
+  const orgId = oid(tenantId);
+  const now = new Date();
+  const ops = records.map((r) => ({
+    updateOne: {
+      filter: { orgId, companyGuid, tallyGuid: r.tallyGuid },
+      update: {
+        $set: {
+          orgId,
+          companyGuid,
+          tallyGuid: r.tallyGuid,
+          name: r.name,
+          parent: r.parent,
+          isRevenue: r.isRevenue,
+          isDeemedPositive: r.isDeemedPositive,
+          alterId: r.alterId,
+          updatedAt: now,
+        },
+      },
+      upsert: true,
+    },
+  }));
+
+  const res = await TallyGroup.bulkWrite(ops, { ordered: false });
+  return { upserted: res.upsertedCount, modified: res.modifiedCount };
+}
+
 /** Upsert a batch of vouchers for one org+company, keyed on the unique index. */
 export async function upsertVouchers(
   tenantId: string,
@@ -85,6 +121,7 @@ export async function upsertVouchers(
           amount: r.amount,
           narration: r.narration,
           alterId: r.alterId,
+          entries: r.entries ?? [],
           updatedAt: now,
         },
       },

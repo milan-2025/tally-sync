@@ -5,6 +5,7 @@ import { getDeviceTenant } from "@/lib/tenant";
 import {
   upsertLedgers,
   upsertVouchers,
+  upsertGroups,
   upsertCompany,
   advanceSyncState,
 } from "@/lib/repo/ingest";
@@ -20,6 +21,15 @@ const ledgerSchema = z.object({
   alterId: z.number(),
 });
 
+const groupSchema = z.object({
+  tallyGuid: z.string().min(1),
+  name: z.string(),
+  parent: z.string().default(""),
+  isRevenue: z.boolean(),
+  isDeemedPositive: z.boolean(),
+  alterId: z.number(),
+});
+
 const voucherSchema = z.object({
   tallyGuid: z.string().min(1),
   date: z.string(),
@@ -29,6 +39,9 @@ const voucherSchema = z.object({
   amount: z.number(),
   narration: z.string().default(""),
   alterId: z.number(),
+  entries: z
+    .array(z.object({ ledgerName: z.string(), amount: z.number() }))
+    .default([]),
 });
 
 // `tenantId` is accepted for convenience but IGNORED — the org is derived from
@@ -48,6 +61,14 @@ const payloadSchema = z.discriminatedUnion("entityType", [
     companyName: z.string().default(""),
     entityType: z.literal("voucher"),
     records: z.array(voucherSchema),
+    maxAlterId: z.number(),
+  }),
+  z.object({
+    tenantId: z.string().optional(),
+    companyGuid: z.string().min(1),
+    companyName: z.string().default(""),
+    entityType: z.literal("group"),
+    records: z.array(groupSchema),
     maxAlterId: z.number(),
   }),
 ]);
@@ -85,7 +106,9 @@ export async function POST(req: Request) {
   const result =
     entityType === "ledger"
       ? await upsertLedgers(orgId, companyGuid, records)
-      : await upsertVouchers(orgId, companyGuid, records);
+      : entityType === "group"
+        ? await upsertGroups(orgId, companyGuid, records)
+        : await upsertVouchers(orgId, companyGuid, records);
 
   // Always record that a sync happened (updates lastSyncedAt), even if the
   // batch's maxAlterId is 0 — otherwise the dashboard shows "last sync never"

@@ -6,37 +6,19 @@ import type {
 } from "@tally-sync/shared";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Ledger, Voucher, SyncState } from "@/lib/models";
+import { loadGroupClassifier } from "@/lib/repo/groups";
 
 /**
  * Tenant-scoped READ access. Every function injects `orgId` into its query.
  * Dashboard pages and read APIs call these — never a model directly.
+ *
+ * Balances are classified by walking the synced group hierarchy (see
+ * lib/repo/groups), so custom sub-groups are handled, not just primary groups.
  */
 
 function oid(tenantId: string) {
   return new mongoose.Types.ObjectId(tenantId);
 }
-
-// Tally group names, by nature. NOTE: matched on a ledger's DIRECT parent, so a
-// custom sub-group (e.g. "HDFC" under "Bank Accounts") is missed until we sync
-// the group hierarchy — a known Phase C follow-up.
-const CASH_PARENTS = ["Cash-in-Hand"];
-const BANK_PARENTS = ["Bank Accounts", "Bank OD A/c", "Bank OCC A/c"];
-const RECEIVABLE_PARENTS = ["Sundry Debtors"];
-const PAYABLE_PARENTS = ["Sundry Creditors"];
-const INCOME_PARENTS = [
-  "Sales Accounts",
-  "Direct Incomes",
-  "Indirect Incomes",
-  "Income (Direct)",
-  "Income (Indirect)",
-];
-const EXPENSE_PARENTS = [
-  "Purchase Accounts",
-  "Direct Expenses",
-  "Indirect Expenses",
-  "Expenses (Direct)",
-  "Expenses (Indirect)",
-];
 
 export interface ListLedgersOptions {
   search?: string;
@@ -59,19 +41,6 @@ export async function listLedgers(
     .lean();
 
   return docs.map(toLedgerView);
-}
-
-/** Distinct group (parent) names used by this company's ledgers. */
-export async function listLedgerGroups(
-  tenantId: string,
-  companyGuid: string
-): Promise<string[]> {
-  await connectToDatabase();
-  const groups = await Ledger.distinct("parent", {
-    orgId: oid(tenantId),
-    companyGuid,
-  });
-  return (groups as string[]).filter((g) => g && g.trim()).sort();
 }
 
 export async function getLedgerByGuid(
@@ -117,23 +86,23 @@ export async function listOutstandings(
   kind: "receivable" | "payable"
 ): Promise<OutstandingView[]> {
   await connectToDatabase();
-  const parents = kind === "receivable" ? RECEIVABLE_PARENTS : PAYABLE_PARENTS;
-  const docs = await Ledger.find({
-    orgId: oid(tenantId),
-    companyGuid,
-    parent: { $in: parents },
-    closingBalance: { $ne: 0 },
-  })
-    .sort({ closingBalance: kind === "receivable" ? -1 : 1 })
-    .lean();
+  const orgId = oid(tenantId);
+  const [classifier, docs] = await Promise.all([
+    loadGroupClassifier(tenantId, companyGuid),
+    Ledger.find({ orgId, companyGuid, closingBalance: { $ne: 0 } }).lean(),
+  ]);
 
-  return docs.map((d) => ({
-    tallyGuid: d.tallyGuid,
-    name: d.name,
-    parent: d.parent,
-    amount: d.closingBalance,
-    updatedAt: d.updatedAt.toISOString(),
-  }));
+  const rows = docs
+    .filter((d) => classifier.natureOf(d.parent) === kind)
+    .map((d) => ({
+      tallyGuid: d.tallyGuid,
+      name: d.name,
+      parent: d.parent,
+      amount: d.closingBalance,
+      updatedAt: d.updatedAt.toISOString(),
+    }));
+  rows.sort((a, b) => (kind === "receivable" ? b.amount - a.amount : a.amount - b.amount));
+  return rows;
 }
 
 export async function getOverview(
@@ -143,66 +112,90 @@ export async function getOverview(
   await connectToDatabase();
   const orgId = oid(tenantId);
 
-  // Sum ledger closing balances for a set of groups. Balances are Dr-positive.
-  const sumBalance = async (parents: string[]) => {
-    const agg = await Ledger.aggregate<{ total: number }>([
-      { $match: { orgId, companyGuid, parent: { $in: parents } } },
-      { $group: { _id: null, total: { $sum: "$closingBalance" } } },
-    ]);
-    return agg[0]?.total ?? 0;
-  };
-
-  // Sum today's voucher totals for the given voucher types.
   const todayStr = new Date().toISOString().slice(0, 10);
   const start = new Date(`${todayStr}T00:00:00.000Z`);
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
-  const sumTodayVouchers = async (types: string[]) => {
-    const agg = await Voucher.aggregate<{ total: number }>([
-      {
-        $match: {
-          orgId,
-          companyGuid,
-          voucherType: { $in: types },
-          date: { $gte: start, $lt: end },
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]);
-    return agg[0]?.total ?? 0;
-  };
 
-  const [
-    cash,
-    bank,
-    incomeBal,
-    expense,
-    receivables,
-    payables,
-    todaySales,
-    todayPurchases,
-    todayPayments,
-    ledgerCount,
-    voucherCount,
-    sync,
-  ] = await Promise.all([
-    sumBalance(CASH_PARENTS),
-    sumBalance(BANK_PARENTS),
-    sumBalance(INCOME_PARENTS),
-    sumBalance(EXPENSE_PARENTS),
-    listOutstandings(tenantId, companyGuid, "receivable"),
-    listOutstandings(tenantId, companyGuid, "payable"),
-    sumTodayVouchers(["Sales"]),
-    sumTodayVouchers(["Purchase"]),
-    sumTodayVouchers(["Payment"]),
-    Ledger.countDocuments({ orgId, companyGuid }),
-    Voucher.countDocuments({ orgId, companyGuid }),
-    SyncState.find({ orgId, companyGuid }).sort({ lastSyncedAt: -1 }).limit(1).lean(),
-  ]);
+  const [classifier, ledgers, todayVouchers, ledgerCount, voucherCount, sync] =
+    await Promise.all([
+      loadGroupClassifier(tenantId, companyGuid),
+      Ledger.find({ orgId, companyGuid })
+        .select("tallyGuid name parent closingBalance updatedAt")
+        .lean(),
+      Voucher.find({ orgId, companyGuid, date: { $gte: start, $lt: end } })
+        .select("voucherType amount entries")
+        .lean(),
+      Ledger.countDocuments({ orgId, companyGuid }),
+      Voucher.countDocuments({ orgId, companyGuid }),
+      SyncState.find({ orgId, companyGuid }).sort({ lastSyncedAt: -1 }).limit(1).lean(),
+    ]);
+
+  // Classify every ledger by nature and accumulate. Balances are Dr-positive.
+  let cash = 0;
+  let bank = 0;
+  let income = 0;
+  let expense = 0;
+  const receivables: OutstandingView[] = [];
+  const payables: OutstandingView[] = [];
+  const expenseLedgers = new Set<string>(); // lowercased names, for line-item lookup
+  for (const d of ledgers) {
+    const nature = classifier.natureOf(d.parent);
+    const cb = d.closingBalance;
+    switch (nature) {
+      case "cash":
+        cash += cb;
+        break;
+      case "bank":
+        bank += cb;
+        break;
+      case "income":
+        income += -cb; // income ledgers are Cr (negative) → positive figure
+        break;
+      case "expense":
+        expense += cb;
+        expenseLedgers.add(d.name.trim().toLowerCase());
+        break;
+      case "receivable":
+        if (cb !== 0)
+          receivables.push({
+            tallyGuid: d.tallyGuid,
+            name: d.name,
+            parent: d.parent,
+            amount: cb,
+            updatedAt: d.updatedAt.toISOString(),
+          });
+        break;
+      case "payable":
+        if (cb !== 0)
+          payables.push({
+            tallyGuid: d.tallyGuid,
+            name: d.name,
+            parent: d.parent,
+            amount: cb,
+            updatedAt: d.updatedAt.toISOString(),
+          });
+        break;
+    }
+  }
+  receivables.sort((a, b) => b.amount - a.amount);
+  payables.sort((a, b) => a.amount - b.amount);
+
+  // Today's activity. Sales/Purchases use the voucher total; expenses are the
+  // Dr amounts hitting expense-nature ledgers (true attribution via line items).
+  let todaySales = 0;
+  let todayPurchases = 0;
+  let todayExpenses = 0;
+  for (const v of todayVouchers) {
+    if (v.voucherType === "Sales") todaySales += v.amount;
+    else if (v.voucherType === "Purchase") todayPurchases += v.amount;
+    for (const e of v.entries ?? []) {
+      if (e.amount > 0 && expenseLedgers.has(e.ledgerName.trim().toLowerCase()))
+        todayExpenses += e.amount;
+    }
+  }
 
   const totalReceivables = receivables.reduce((s, r) => s + r.amount, 0);
   const totalPayables = payables.reduce((s, r) => s + Math.abs(r.amount), 0);
-  // Income ledgers are Cr (negative balance); flip to a positive income figure.
-  const income = -incomeBal;
 
   return {
     cash,
@@ -212,7 +205,7 @@ export async function getOverview(
     totalPayables,
     todaySales,
     todayPurchases,
-    todayPayments,
+    todayExpenses,
     income,
     expense,
     profitLoss: income - expense,

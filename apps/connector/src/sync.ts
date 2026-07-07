@@ -2,6 +2,7 @@ import { readFile, writeFile } from "fs/promises";
 import { resolve } from "path";
 import type {
   CompanyDTO,
+  GroupDTO,
   LedgerDTO,
   VoucherDTO,
   WriteLedgerPayload,
@@ -17,6 +18,7 @@ import { getConfigDir } from "./store.js";
 export interface TallySource {
   ping(): Promise<boolean>;
   listCompanies(): Promise<CompanyDTO[]>;
+  listGroups(companyName: string): Promise<GroupDTO[]>;
   listLedgers(companyName: string): Promise<LedgerDTO[]>;
   listVouchers(
     companyName: string,
@@ -33,8 +35,9 @@ export interface TallySource {
   ): Promise<ImportResult>;
 }
 
-/** Per-company delta watermarks. Master and voucher AlterIDs are independent. */
+/** Per-company delta watermarks. Group, master and voucher AlterIDs are independent. */
 interface CompanySyncState {
+  groupAlterId: number;
   ledgerAlterId: number;
   voucherAlterId: number;
 }
@@ -55,8 +58,13 @@ async function loadState(): Promise<LocalSyncState> {
     // New per-company shape.
     if (parsed.companies && typeof parsed.companies === "object") {
       for (const [guid, s] of Object.entries(parsed.companies)) {
-        const cs = s as { ledgerAlterId?: unknown; voucherAlterId?: unknown };
+        const cs = s as {
+          groupAlterId?: unknown;
+          ledgerAlterId?: unknown;
+          voucherAlterId?: unknown;
+        };
         companies[guid] = {
+          groupAlterId: Number(cs?.groupAlterId) || 0,
           ledgerAlterId: Number(cs?.ledgerAlterId) || 0,
           voucherAlterId: Number(cs?.voucherAlterId) || 0,
         };
@@ -82,7 +90,7 @@ async function saveState(state: LocalSyncState): Promise<void> {
 function companyState(state: LocalSyncState, guid: string): CompanySyncState {
   let cs = state.companies[guid];
   if (!cs) {
-    cs = { ledgerAlterId: 0, voucherAlterId: 0 };
+    cs = { groupAlterId: 0, ledgerAlterId: 0, voucherAlterId: 0 };
     state.companies[guid] = cs;
   }
   return cs;
@@ -106,7 +114,33 @@ async function syncCompany(
   cfg: Config,
   company: CompanyDTO,
   cstate: CompanySyncState
-): Promise<{ ledgers: number; vouchers: number }> {
+): Promise<{ groups: number; ledgers: number; vouchers: number }> {
+  // --- Groups (delta by AlterID; used to classify ledgers by nature) ---
+  const allGroups = await source.listGroups(company.name);
+  if (
+    cstate.groupAlterId > 0 &&
+    allGroups.length > 0 &&
+    maxAlterIdOf(allGroups) < cstate.groupAlterId
+  ) {
+    cstate.groupAlterId = 0;
+  }
+  const newGroups =
+    cstate.groupAlterId === 0
+      ? allGroups
+      : allGroups.filter((g) => g.alterId > cstate.groupAlterId);
+  if (newGroups.length > 0) {
+    const maxAlterId = Math.max(0, ...newGroups.map((g) => g.alterId));
+    const res = await pushBatch(cfg, {
+      companyGuid: company.guid,
+      companyName: company.name,
+      entityType: "group",
+      records: newGroups,
+      maxAlterId,
+    });
+    cstate.groupAlterId = Math.max(cstate.groupAlterId, maxAlterId);
+    logger.info({ company: company.name, pushed: newGroups.length, ...res }, "Synced groups");
+  }
+
   // --- Ledgers (full load on first sync, delta by AlterID afterwards) ---
   const allLedgers = await source.listLedgers(company.name);
   // A stored watermark above every AlterID Tally now reports is poisoned (old
@@ -196,7 +230,11 @@ async function syncCompany(
     logger.info({ company: company.name, pushed: newVouchers.length, ...res }, "Synced vouchers");
   }
 
-  return { ledgers: newLedgers.length, vouchers: newVouchers.length };
+  return {
+    groups: newGroups.length,
+    ledgers: newLedgers.length,
+    vouchers: newVouchers.length,
+  };
 }
 
 /**
@@ -233,18 +271,21 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
       "Resync requested; forcing a full reload of all companies"
     );
     for (const cs of Object.values(state.companies)) {
+      cs.groupAlterId = 0;
       cs.ledgerAlterId = 0;
       cs.voucherAlterId = 0;
     }
     state.lastResyncAck = resyncRequestedAt;
   }
 
+  let groups = 0;
   let ledgers = 0;
   let vouchers = 0;
   for (const company of targets) {
     const cstate = companyState(state, company.guid);
     try {
       const r = await syncCompany(source, cfg, company, cstate);
+      groups += r.groups;
       ledgers += r.ledgers;
       vouchers += r.vouchers;
     } catch (err) {
@@ -257,5 +298,5 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
   }
 
   await saveState(state);
-  return { companies: targets.length, ledgers, vouchers };
+  return { companies: targets.length, groups, ledgers, vouchers };
 }

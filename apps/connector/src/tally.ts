@@ -2,6 +2,7 @@ import axios, { AxiosError } from "axios";
 import { XMLParser } from "fast-xml-parser";
 import type {
   CompanyDTO,
+  GroupDTO,
   LedgerDTO,
   VoucherDTO,
   WriteLedgerPayload,
@@ -10,6 +11,7 @@ import type {
 import {
   extractRows,
   transformCompanies,
+  transformGroups,
   transformLedgers,
   transformVouchers,
   toNumber,
@@ -94,6 +96,17 @@ export class TallyClient {
     );
     const data = await this.post(xml);
     return transformLedgers(extractRows(data, "LEDGER"));
+  }
+
+  async listGroups(companyName: string): Promise<GroupDTO[]> {
+    const xml = collectionRequest(
+      "TallySyncGroups",
+      "Group",
+      ["Name", "Parent", "Guid", "IsRevenue", "IsDeemedPositive", "AlterID"],
+      companyName
+    );
+    const data = await this.post(xml);
+    return transformGroups(extractRows(data, "GROUP"));
   }
 
   async listVouchers(
@@ -270,7 +283,7 @@ function voucherCollectionRequest(
       <TDL><TDLMESSAGE>
         <COLLECTION NAME="Day Book" ISMODIFY="No">
           <TYPE>Voucher</TYPE>
-          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration</FETCH>
+          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, AllLedgerEntries</FETCH>
         </COLLECTION>
       </TDLMESSAGE></TDL>
     </DESC>

@@ -1,5 +1,6 @@
 import type {
   CompanyDTO,
+  GroupDTO,
   LedgerDTO,
   VoucherDTO,
   WriteLedgerPayload,
@@ -24,6 +25,18 @@ export class MockTallyClient {
         name: "Acme Traders (Mock)",
         startingFrom: "20240401",
       },
+    ];
+  }
+
+  async listGroups(): Promise<GroupDTO[]> {
+    return [
+      grp("Cash-in-Hand", "Current Assets", false, true, 1),
+      grp("Bank Accounts", "Current Assets", false, true, 2),
+      grp("Sundry Debtors", "Current Assets", false, true, 3),
+      grp("Sundry Creditors", "Current Liabilities", false, false, 4),
+      grp("Sales Accounts", "Primary", true, false, 5),
+      grp("Purchase Accounts", "Primary", true, true, 6),
+      grp("Duties & Taxes", "Current Liabilities", false, false, 7),
     ];
   }
 
@@ -106,6 +119,27 @@ function vch(
     partyName,
     amount,
     narration: `${voucherType} to ${partyName}`,
+    alterId,
+    entries: [
+      { ledgerName: partyName, amount },
+      { ledgerName: "Cash", amount: -amount },
+    ],
+  };
+}
+
+function grp(
+  name: string,
+  parent: string,
+  isRevenue: boolean,
+  isDeemedPositive: boolean,
+  alterId: number
+): GroupDTO {
+  return {
+    tallyGuid: `mock-grp-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+    name,
+    parent,
+    isRevenue,
+    isDeemedPositive,
     alterId,
   };
 }

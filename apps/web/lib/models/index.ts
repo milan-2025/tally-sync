@@ -173,6 +173,11 @@ export const Ledger: Model<LedgerDoc> =
 // ---------------------------------------------------------------------------
 // Voucher
 // ---------------------------------------------------------------------------
+export interface VoucherEntryDoc {
+  ledgerName: string;
+  amount: number;
+}
+
 export interface VoucherDoc {
   _id: mongoose.Types.ObjectId;
   orgId: mongoose.Types.ObjectId;
@@ -185,6 +190,7 @@ export interface VoucherDoc {
   amount: number;
   narration: string;
   alterId: number;
+  entries: VoucherEntryDoc[];
   updatedAt: Date;
 }
 
@@ -199,6 +205,10 @@ const VoucherSchema = new Schema<VoucherDoc>({
   amount: { type: Number, default: 0 },
   narration: { type: String, default: "" },
   alterId: { type: Number, default: 0 },
+  entries: {
+    type: [{ ledgerName: String, amount: Number, _id: false }],
+    default: [],
+  },
   updatedAt: { type: Date, default: Date.now },
 });
 VoucherSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });
@@ -232,6 +242,40 @@ SyncStateSchema.index({ orgId: 1, companyGuid: 1, entityType: 1 }, { unique: tru
 export const SyncState: Model<SyncStateDoc> =
   (models.SyncState as Model<SyncStateDoc>) ||
   model<SyncStateDoc>("SyncState", SyncStateSchema, "syncState");
+
+// ---------------------------------------------------------------------------
+// TallyGroup — the account-group hierarchy, used to classify ledgers by nature.
+// ---------------------------------------------------------------------------
+export interface TallyGroupDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  companyGuid: string;
+  tallyGuid: string;
+  name: string;
+  parent: string;
+  isRevenue: boolean;
+  isDeemedPositive: boolean;
+  alterId: number;
+  updatedAt: Date;
+}
+
+const TallyGroupSchema = new Schema<TallyGroupDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  companyGuid: { type: String, required: true },
+  tallyGuid: { type: String, required: true },
+  name: { type: String, required: true },
+  parent: { type: String, default: "" },
+  isRevenue: { type: Boolean, default: false },
+  isDeemedPositive: { type: Boolean, default: false },
+  alterId: { type: Number, default: 0 },
+  updatedAt: { type: Date, default: Date.now },
+});
+TallyGroupSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });
+TallyGroupSchema.index({ orgId: 1, companyGuid: 1, name: 1 });
+
+export const TallyGroup: Model<TallyGroupDoc> =
+  (models.TallyGroup as Model<TallyGroupDoc>) ||
+  model<TallyGroupDoc>("TallyGroup", TallyGroupSchema, "tallyGroups");
 
 // ---------------------------------------------------------------------------
 // WriteCommand — queued write the connector applies into Tally (Phase A).
