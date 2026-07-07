@@ -340,17 +340,21 @@ function voucherImportRequest(
 
 /**
  * Build an Import Data request for a master (a ledger under a group). Verified
- * against a live TallyPrime: NAME.LIST is required, and OPENINGBALANCE is signed
- * (negative = Cr). Re-creating an existing name ALTERs it (no duplicate).
+ * against a live TallyPrime: NAME.LIST is required.
+ * OPENINGBALANCE sign: Tally native format is Negative = Debit, Positive = Credit.
+ * The payload.openingBalance convention is Positive = Debit, Negative = Credit, 
+ * so we invert it before writing to XML.
+ * Re-creating an existing name ALTERs it (no duplicate).
  */
 function ledgerImportRequest(
   companyName: string,
   payload: WriteLedgerPayload
 ): string {
   const name = escapeXml(payload.name);
-  const ob = payload.openingBalance;
+  // Invert sign: payload is Positive=Dr, Tally expects Negative=Dr
+  const tallyOb = payload.openingBalance != null ? -payload.openingBalance : undefined;
   const obLine =
-    ob != null && ob !== 0 ? `<OPENINGBALANCE>${ob}</OPENINGBALANCE>` : "";
+    tallyOb != null && tallyOb !== 0 ? `<OPENINGBALANCE>${tallyOb}</OPENINGBALANCE>` : "";
   return `<ENVELOPE>
   <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
   <BODY><IMPORTDATA>

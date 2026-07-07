@@ -36,9 +36,32 @@ export function toNumber(raw: unknown): number {
   const cleaned = s.replace(/[^0-9.\-]/g, "");
   const n = Number(cleaned);
   if (Number.isNaN(n)) return 0;
-  // Positive = Dr, negative = Cr. Only flip when an explicit "Cr" is present
-  // and the number isn't already negative.
+  // Legacy fallback: if there's an explicit "Cr", return negative.
   return isCr && n > 0 ? -n : n;
+}
+
+/** 
+ * Coerce a Tally balance to a number where Positive = Debit, Negative = Credit. 
+ * Tally natively stores and exports balances such that Negative = Debit and Positive = Credit.
+ */
+export function toBalance(raw: unknown): number {
+  const v = unwrap(raw);
+  if (typeof v === "number") return -v;
+  if (v == null) return 0;
+  const s = String(v).trim();
+  if (!s) return 0;
+  
+  const isCr = /\bcr\b/i.test(s);
+  const isDr = /\bdr\b/i.test(s);
+  const cleaned = s.replace(/[^0-9.\-]/g, "");
+  const n = Number(cleaned);
+  if (Number.isNaN(n)) return 0;
+  
+  if (isCr) return -Math.abs(n);
+  if (isDr) return Math.abs(n);
+
+  // Raw string number without suffix. Follow native convention: Negative = Dr.
+  return -n;
 }
 
 /** Coerce any Tally value to trimmed text. */
@@ -78,6 +101,7 @@ function field(record: unknown, candidates: string[]): unknown {
 }
 
 const fieldNum = (record: unknown, ...c: string[]) => toNumber(field(record, c));
+const fieldBalance = (record: unknown, ...c: string[]) => toBalance(field(record, c));
 const fieldText = (record: unknown, ...c: string[]) => toText(field(record, c));
 
 /** Recursively collect every element with the given tag (case-insensitive). */
@@ -154,8 +178,8 @@ export function transformLedgers(raw: unknown[]): LedgerDTO[] {
         tallyGuid: fieldText(l, "GUID") || name,
         name,
         parent: fieldText(l, "PARENT"),
-        closingBalance: fieldNum(l, "CLOSINGBALANCE"),
-        openingBalance: fieldNum(l, "OPENINGBALANCE"),
+        closingBalance: fieldBalance(l, "CLOSINGBALANCE"),
+        openingBalance: fieldBalance(l, "OPENINGBALANCE"),
         alterId: fieldNum(l, "ALTERID"),
       };
     })
