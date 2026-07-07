@@ -35,10 +35,12 @@ const KINDS = Object.keys(PRESETS) as MasterKind[];
 export function MasterForm({
   companyGuid,
   companyName,
+  groupOptions,
   recentCommands,
 }: {
   companyGuid: string | null;
   companyName: string | null;
+  groupOptions: string[];
   recentCommands: CommandView[];
 }) {
   const router = useRouter();
@@ -53,6 +55,9 @@ export function MasterForm({
   const preset = PRESETS[kind];
   const parent = preset.groupEditable ? group.trim() : preset.parent;
   const canSubmit = !!companyGuid && !!name.trim() && !!parent && !busy;
+  // Tally carries opening balances only on balance-sheet accounts, never on
+  // income/expense (nominal) ledgers. Hide it for expense heads.
+  const showOpeningBalance = kind !== "expense";
 
   async function submit() {
     if (!companyGuid) return;
@@ -132,12 +137,18 @@ export function MasterForm({
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Group</label>
               {preset.groupEditable ? (
-                <input
+                <select
                   className={inputCls}
-                  placeholder="Tally group, e.g. Indirect Incomes"
                   value={group}
                   onChange={(e) => setGroup(e.target.value)}
-                />
+                >
+                  <option value="">Select a group…</option>
+                  {groupOptions.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
               ) : (
                 <div className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
                   {preset.parent}
@@ -145,35 +156,42 @@ export function MasterForm({
                 </div>
               )}
             </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">
-                Opening balance{" "}
-                <span className="font-normal text-muted-foreground">
-                  (optional)
-                </span>
-              </label>
-              <div className="flex gap-2">
-                <select
-                  className={`${inputCls} w-20`}
-                  value={openingDrCr}
-                  onChange={(e) =>
-                    setOpeningDrCr(e.target.value as "dr" | "cr")
-                  }
-                >
-                  <option value="dr">Dr</option>
-                  <option value="cr">Cr</option>
-                </select>
-                <input
-                  className={`${inputCls} text-right tabular-nums`}
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={openingAmount}
-                  onChange={(e) => setOpeningAmount(e.target.value)}
-                />
+            {showOpeningBalance && (
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">
+                  Opening balance{" "}
+                  <span className="font-normal text-muted-foreground">
+                    (optional)
+                  </span>
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    className={`${inputCls} w-20`}
+                    value={openingDrCr}
+                    onChange={(e) =>
+                      setOpeningDrCr(e.target.value as "dr" | "cr")
+                    }
+                  >
+                    <option value="dr">Dr</option>
+                    <option value="cr">Cr</option>
+                  </select>
+                  <input
+                    className={`${inputCls} text-right tabular-nums`}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={openingAmount}
+                    onChange={(e) => setOpeningAmount(e.target.value)}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Only balance-sheet accounts (debtors, creditors, banks, assets,
+                  liabilities) carry an opening balance — income/expense ledgers
+                  ignore it.
+                </p>
               </div>
-            </div>
+            )}
           </div>
 
           {error && <p className="text-sm text-destructive">{error}</p>}

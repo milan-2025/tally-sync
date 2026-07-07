@@ -49,6 +49,19 @@ export async function listLedgers(
   return docs.map(toLedgerView);
 }
 
+/** Distinct group (parent) names used by this company's ledgers. */
+export async function listLedgerGroups(
+  tenantId: string,
+  companyGuid: string
+): Promise<string[]> {
+  await connectToDatabase();
+  const groups = await Ledger.distinct("parent", {
+    orgId: oid(tenantId),
+    companyGuid,
+  });
+  return (groups as string[]).filter((g) => g && g.trim()).sort();
+}
+
 export async function getLedgerByGuid(
   tenantId: string,
   companyGuid: string,
