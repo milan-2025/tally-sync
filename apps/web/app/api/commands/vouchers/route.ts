@@ -14,7 +14,14 @@ const lineSchema = z.object({
 const schema = z.object({
   companyGuid: z.string().min(1),
   payload: z.object({
-    voucherKind: z.enum(["Payment", "Receipt", "Contra", "Journal"]),
+    voucherKind: z.enum([
+      "Payment",
+      "Receipt",
+      "Contra",
+      "Journal",
+      "Debit Note",
+      "Credit Note",
+    ]),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be yyyy-mm-dd"),
     narration: z.string().max(500).optional(),
     lines: z.array(lineSchema).min(2).max(50),

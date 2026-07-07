@@ -16,7 +16,14 @@ import {
   CardContent,
 } from "@/components/ui/card";
 
-const KINDS: VoucherKind[] = ["Payment", "Receipt", "Contra", "Journal"];
+const KINDS: VoucherKind[] = [
+  "Payment",
+  "Receipt",
+  "Contra",
+  "Journal",
+  "Debit Note",
+  "Credit Note",
+];
 const inputCls =
   "w-full rounded-lg border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
