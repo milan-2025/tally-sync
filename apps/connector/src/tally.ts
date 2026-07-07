@@ -14,6 +14,7 @@ import {
   toNumber,
   toText,
 } from "./transform.js";
+import { logger } from "./logger.js";
 
 /** Outcome of importing one voucher/master into Tally. */
 export interface ImportResult {
@@ -114,7 +115,30 @@ export class TallyClient {
     companyName: string,
     payload: WriteVoucherPayload
   ): Promise<ImportResult> {
-    const data = await this.post(voucherImportRequest(companyName, payload));
+    const xml = voucherImportRequest(companyName, payload);
+    logger.debug({ xml }, "Voucher import XML request");
+
+    // Use rawPost to capture the raw Tally response for debugging
+    let rawResponse: string;
+    try {
+      const res = await axios.post(this.baseUrl, xml, {
+        headers: { "Content-Type": "text/xml;charset=utf-8" },
+        timeout: 30_000,
+        responseType: "text",
+      });
+      rawResponse = typeof res.data === "string" ? res.data : String(res.data);
+    } catch (err) {
+      const e = err as AxiosError;
+      if (e.code === "ECONNREFUSED" || e.code === "ECONNABORTED") {
+        throw new TallyUnreachableError(
+          `Cannot reach TallyPrime at ${this.baseUrl}.`
+        );
+      }
+      throw err;
+    }
+    logger.info({ rawResponse }, "Tally import raw response");
+
+    const data = parser.parse(rawResponse);
     const created = toNumber(findFirst(data, "CREATED"));
     const altered = toNumber(findFirst(data, "ALTERED"));
     const errors = toNumber(findFirst(data, "ERRORS"));
@@ -122,6 +146,7 @@ export class TallyClient {
     const lineError = toText(findFirst(data, "LINEERROR"));
     const lastVchId = toText(findFirst(data, "LASTVCHID")) || undefined;
     const ok = errors === 0 && exceptions === 0 && created + altered >= 1;
+    logger.info({ created, altered, errors, exceptions, lineError, lastVchId, ok }, "Voucher import result");
     return {
       ok,
       created,
