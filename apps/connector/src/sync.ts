@@ -28,9 +28,15 @@ export interface TallySource {
   ): Promise<ImportResult>;
 }
 
-interface LocalSyncState {
+/** Per-company delta watermarks. Master and voucher AlterIDs are independent. */
+interface CompanySyncState {
   ledgerAlterId: number;
   voucherAlterId: number;
+}
+
+interface LocalSyncState {
+  /** Watermarks keyed by company GUID — the connector syncs every company. */
+  companies: Record<string, CompanySyncState>;
   /** The `resyncRequestedAt` value we last acted on, so a request fires once. */
   lastResyncAck?: string;
 }
@@ -39,18 +45,27 @@ const STATE_FILE = resolve(getConfigDir(), ".sync-state.json");
 
 async function loadState(): Promise<LocalSyncState> {
   try {
-    const raw = await readFile(STATE_FILE, "utf8");
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(await readFile(STATE_FILE, "utf8"));
+    const companies: Record<string, CompanySyncState> = {};
+    // New per-company shape.
+    if (parsed.companies && typeof parsed.companies === "object") {
+      for (const [guid, s] of Object.entries(parsed.companies)) {
+        const cs = s as { ledgerAlterId?: unknown; voucherAlterId?: unknown };
+        companies[guid] = {
+          ledgerAlterId: Number(cs?.ledgerAlterId) || 0,
+          voucherAlterId: Number(cs?.voucherAlterId) || 0,
+        };
+      }
+    }
+    // Old flat single-company shape is intentionally dropped: each company simply
+    // full-loads once (safe — ingest upserts by GUID). No migration needed.
     return {
-      ledgerAlterId: Number(parsed.ledgerAlterId) || 0,
-      voucherAlterId: Number(parsed.voucherAlterId) || 0,
+      companies,
       lastResyncAck:
-        typeof parsed.lastResyncAck === "string"
-          ? parsed.lastResyncAck
-          : undefined,
+        typeof parsed.lastResyncAck === "string" ? parsed.lastResyncAck : undefined,
     };
   } catch {
-    return { ledgerAlterId: 0, voucherAlterId: 0 };
+    return { companies: {} };
   }
 }
 
@@ -58,52 +73,14 @@ async function saveState(state: LocalSyncState): Promise<void> {
   await writeFile(STATE_FILE, JSON.stringify(state, null, 2), "utf8");
 }
 
-/**
- * Resolve which company to sync. Precedence:
- *   1. An explicit COMPANY_GUID in the connector config (hard override).
- *   2. The company the dashboard selected as active (reported back by the API).
- *   3. The first loaded company (so it works out of the box).
- * The full list is reported to the API so it shows up in the dashboard.
- */
-async function resolveCompany(
-  source: TallySource,
-  cfg: Config
-): Promise<{ company: CompanyDTO; resyncRequestedAt: string | null }> {
-  const companies = await source.listCompanies();
-  if (companies.length === 0) {
-    throw new Error("No company is loaded in Tally. Open one and retry.");
+/** Get (or create) the watermark record for a company. */
+function companyState(state: LocalSyncState, guid: string): CompanySyncState {
+  let cs = state.companies[guid];
+  if (!cs) {
+    cs = { ledgerAlterId: 0, voucherAlterId: 0 };
+    state.companies[guid] = cs;
   }
-
-  // Report the loaded companies to the API (also honors dashboard selection and
-  // learns whether a resync has been requested from the dashboard).
-  const { activeCompanyGuid, resyncRequestedAt } = await reportCompanies(
-    cfg,
-    companies
-  );
-
-  const pick = (): CompanyDTO => {
-    // Explicit override wins — but if it isn't among the loaded companies, don't
-    // abort the whole sync; fall back so data still flows.
-    if (cfg.companyGuid) {
-      const match = companies.find((c) => c.guid === cfg.companyGuid);
-      if (match) return match;
-      logger.warn(
-        {
-          configuredGuid: cfg.companyGuid,
-          loaded: companies.map((c) => c.name),
-        },
-        "Configured company not among loaded companies; falling back."
-      );
-    }
-    // Dashboard's active selection, else the first loaded company.
-    if (activeCompanyGuid) {
-      const match = companies.find((c) => c.guid === activeCompanyGuid);
-      if (match) return match;
-    }
-    return companies[0];
-  };
-
-  return { company: pick(), resyncRequestedAt };
+  return cs;
 }
 
 function tallyDate(d: Date): string {
@@ -118,52 +95,37 @@ function maxAlterIdOf(records: { alterId: number }[]): number {
   return records.reduce((m, r) => Math.max(m, r.alterId || 0), 0);
 }
 
-/** Run one full sync cycle. Returns a small summary for logging. */
-export async function runSyncCycle(source: TallySource, cfg: Config) {
-  const { company, resyncRequestedAt } = await resolveCompany(source, cfg);
-  const state = await loadState();
-
-  // Honor a dashboard-requested resync: zero the watermarks once for a full
-  // reload, then record the ack so the same request never fires again. Safe —
-  // ingest upserts by GUID, so a full reload never duplicates.
-  if (resyncRequestedAt && resyncRequestedAt !== state.lastResyncAck) {
-    logger.info(
-      { resyncRequestedAt, previousAck: state.lastResyncAck },
-      "Resync requested from dashboard; forcing a full reload"
-    );
-    state.ledgerAlterId = 0;
-    state.voucherAlterId = 0;
-    state.lastResyncAck = resyncRequestedAt;
-  }
-
-  logger.info(
-    { company: company.name, state },
-    "Starting sync cycle"
-  );
-
+/** Sync one company's ledgers + vouchers, advancing its watermarks in place. */
+async function syncCompany(
+  source: TallySource,
+  cfg: Config,
+  company: CompanyDTO,
+  cstate: CompanySyncState
+): Promise<{ ledgers: number; vouchers: number }> {
   // --- Ledgers (full load on first sync, delta by AlterID afterwards) ---
   const allLedgers = await source.listLedgers(company.name);
-  // A stored watermark that sits above every AlterID Tally now reports is
-  // poisoned — e.g. left behind by an older parser that mis-read AlterID, or a
-  // company whose voucher AlterIDs are genuinely lower. Reset it to 0 so this
-  // cycle re-loads everything and re-establishes a correct watermark, instead of
-  // silently starving the delta forever. Upserts are keyed by GUID, so a full
-  // reload never duplicates.
+  // A stored watermark above every AlterID Tally now reports is poisoned (old
+  // parser, or genuinely lower AlterIDs). Reset it so we re-load rather than
+  // silently starve the delta. Upserts are keyed by GUID, so no duplicates.
   if (
-    state.ledgerAlterId > 0 &&
+    cstate.ledgerAlterId > 0 &&
     allLedgers.length > 0 &&
-    maxAlterIdOf(allLedgers) < state.ledgerAlterId
+    maxAlterIdOf(allLedgers) < cstate.ledgerAlterId
   ) {
     logger.warn(
-      { watermark: state.ledgerAlterId, maxSeen: maxAlterIdOf(allLedgers) },
+      {
+        company: company.name,
+        watermark: cstate.ledgerAlterId,
+        maxSeen: maxAlterIdOf(allLedgers),
+      },
       "Ledger watermark is ahead of all records; resetting for a full reload"
     );
-    state.ledgerAlterId = 0;
+    cstate.ledgerAlterId = 0;
   }
-  const firstLedgerSync = state.ledgerAlterId === 0;
+  const firstLedgerSync = cstate.ledgerAlterId === 0;
   const newLedgers = firstLedgerSync
-    ? allLedgers // initial full load — don't rely on AlterID being present
-    : allLedgers.filter((l) => l.alterId > state.ledgerAlterId);
+    ? allLedgers
+    : allLedgers.filter((l) => l.alterId > cstate.ledgerAlterId);
   logger.info(
     {
       company: company.name,
@@ -182,14 +144,10 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
       records: newLedgers,
       maxAlterId,
     });
-    state.ledgerAlterId = Math.max(state.ledgerAlterId, maxAlterId);
-    logger.info({ pushed: newLedgers.length, ...res }, "Synced ledgers");
+    cstate.ledgerAlterId = Math.max(cstate.ledgerAlterId, maxAlterId);
+    logger.info({ company: company.name, pushed: newLedgers.length, ...res }, "Synced ledgers");
   } else if (allLedgers.length === 0) {
-    logger.warn(
-      "Tally returned 0 ledgers. Check the correct company is loaded/selected and has data."
-    );
-  } else {
-    logger.info("No new/changed ledgers");
+    logger.warn({ company: company.name }, "Tally returned 0 ledgers for this company.");
   }
 
   // --- Vouchers (delta by AlterID, bounded by a moving date window) ---
@@ -201,31 +159,25 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
     tallyDate(from),
     tallyDate(to)
   );
-  // Same poisoned-watermark guard as ledgers (see above). Only fires when the
-  // window returned vouchers, so an empty date window never triggers a reset.
   if (
-    state.voucherAlterId > 0 &&
+    cstate.voucherAlterId > 0 &&
     allVouchers.length > 0 &&
-    maxAlterIdOf(allVouchers) < state.voucherAlterId
+    maxAlterIdOf(allVouchers) < cstate.voucherAlterId
   ) {
     logger.warn(
-      { watermark: state.voucherAlterId, maxSeen: maxAlterIdOf(allVouchers) },
+      {
+        company: company.name,
+        watermark: cstate.voucherAlterId,
+        maxSeen: maxAlterIdOf(allVouchers),
+      },
       "Voucher watermark is ahead of all records; resetting for a full reload"
     );
-    state.voucherAlterId = 0;
+    cstate.voucherAlterId = 0;
   }
-  const firstVoucherSync = state.voucherAlterId === 0;
+  const firstVoucherSync = cstate.voucherAlterId === 0;
   const newVouchers = firstVoucherSync
     ? allVouchers
-    : allVouchers.filter((v) => v.alterId > state.voucherAlterId);
-  logger.info(
-    {
-      fetched: allVouchers.length,
-      toSync: newVouchers.length,
-      firstSync: firstVoucherSync,
-    },
-    "Vouchers"
-  );
+    : allVouchers.filter((v) => v.alterId > cstate.voucherAlterId);
   if (newVouchers.length > 0) {
     const maxAlterId = Math.max(0, ...newVouchers.map((v) => v.alterId));
     const res = await pushBatch(cfg, {
@@ -235,16 +187,70 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
       records: newVouchers,
       maxAlterId,
     });
-    state.voucherAlterId = Math.max(state.voucherAlterId, maxAlterId);
-    logger.info({ pushed: newVouchers.length, ...res }, "Synced vouchers");
-  } else {
-    logger.info("No new/changed vouchers");
+    cstate.voucherAlterId = Math.max(cstate.voucherAlterId, maxAlterId);
+    logger.info({ company: company.name, pushed: newVouchers.length, ...res }, "Synced vouchers");
+  }
+
+  return { ledgers: newLedgers.length, vouchers: newVouchers.length };
+}
+
+/**
+ * Run one full sync cycle across every company loaded in Tally (each with its
+ * own watermark). An explicit COMPANY_GUID override restricts to that one.
+ */
+export async function runSyncCycle(source: TallySource, cfg: Config) {
+  const companies = await source.listCompanies();
+  if (companies.length === 0) {
+    throw new Error("No company is loaded in Tally. Open one and retry.");
+  }
+
+  // Report every loaded company (dashboard shows them) and learn about resyncs.
+  const { resyncRequestedAt } = await reportCompanies(cfg, companies);
+
+  // Which companies to sync: an explicit override picks one, else all loaded.
+  let targets = companies;
+  if (cfg.companyGuid) {
+    const match = companies.find((c) => c.guid === cfg.companyGuid);
+    if (match) targets = [match];
+    else
+      logger.warn(
+        { configuredGuid: cfg.companyGuid, loaded: companies.map((c) => c.name) },
+        "Configured company not loaded; syncing all loaded companies instead."
+      );
+  }
+
+  const state = await loadState();
+
+  // A dashboard resync is device-level: zero every company's watermark once.
+  if (resyncRequestedAt && resyncRequestedAt !== state.lastResyncAck) {
+    logger.info(
+      { resyncRequestedAt, previousAck: state.lastResyncAck },
+      "Resync requested; forcing a full reload of all companies"
+    );
+    for (const cs of Object.values(state.companies)) {
+      cs.ledgerAlterId = 0;
+      cs.voucherAlterId = 0;
+    }
+    state.lastResyncAck = resyncRequestedAt;
+  }
+
+  let ledgers = 0;
+  let vouchers = 0;
+  for (const company of targets) {
+    const cstate = companyState(state, company.guid);
+    try {
+      const r = await syncCompany(source, cfg, company, cstate);
+      ledgers += r.ledgers;
+      vouchers += r.vouchers;
+    } catch (err) {
+      // Don't let one company's failure abort the others.
+      logger.error(
+        { company: company.name, err: (err as Error).message },
+        "Sync failed for company; continuing with the rest"
+      );
+    }
   }
 
   await saveState(state);
-  return {
-    company: company.name,
-    ledgers: newLedgers.length,
-    vouchers: newVouchers.length,
-  };
+  return { companies: targets.length, ledgers, vouchers };
 }

@@ -15,7 +15,7 @@ export default async function VouchersPage() {
   const active = companies.find((c) => c.isActive) ?? companies[0] ?? null;
   const [ledgers, recent] = active
     ? await Promise.all([
-        listLedgers(tenant.orgId),
+        listLedgers(tenant.orgId, active.companyGuid),
         listRecentCommands(tenant.orgId, active.companyGuid),
       ])
     : [[], []];

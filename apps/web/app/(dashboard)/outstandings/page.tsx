@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { listOutstandings } from "@/lib/repo/reports";
+import { getActiveCompany } from "@/lib/repo/companies";
 import { OutstandingsView } from "@/components/outstandings/outstandings-view";
 
 export const dynamic = "force-dynamic";
@@ -9,10 +10,13 @@ export default async function OutstandingsPage() {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
 
-  const [receivables, payables] = await Promise.all([
-    listOutstandings(tenant.orgId, "receivable"),
-    listOutstandings(tenant.orgId, "payable"),
-  ]);
+  const active = await getActiveCompany(tenant.orgId);
+  const [receivables, payables] = active
+    ? await Promise.all([
+        listOutstandings(tenant.orgId, active.companyGuid, "receivable"),
+        listOutstandings(tenant.orgId, active.companyGuid, "payable"),
+      ])
+    : [[], []];
 
   return (
     <div className="space-y-6">

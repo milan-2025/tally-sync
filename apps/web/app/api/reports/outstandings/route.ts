@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionTenant } from "@/lib/tenant";
 import { listOutstandings } from "@/lib/repo/reports";
+import { getActiveCompany } from "@/lib/repo/companies";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,9 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const kind = searchParams.get("kind") === "payable" ? "payable" : "receivable";
-  const outstandings = await listOutstandings(tenant.orgId, kind);
+  const active = await getActiveCompany(tenant.orgId);
+  const outstandings = active
+    ? await listOutstandings(tenant.orgId, active.companyGuid, kind)
+    : [];
   return NextResponse.json({ outstandings });
 }

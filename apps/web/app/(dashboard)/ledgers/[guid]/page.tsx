@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, FileText } from "lucide-react";
 import { getSessionTenant } from "@/lib/tenant";
 import { getLedgerByGuid, listVouchersForParty } from "@/lib/repo/reports";
+import { getActiveCompany } from "@/lib/repo/companies";
 import { formatSignedCurrency, formatCurrency, formatDate, cn } from "@/lib/utils";
 import { EmptyState } from "@/components/empty-state";
 import {
@@ -32,10 +33,20 @@ export default async function LedgerDetailPage({
   if (!tenant) redirect("/login");
 
   const { guid } = await params;
-  const ledger = await getLedgerByGuid(tenant.orgId, decodeURIComponent(guid));
+  const active = await getActiveCompany(tenant.orgId);
+  if (!active) notFound();
+  const ledger = await getLedgerByGuid(
+    tenant.orgId,
+    active.companyGuid,
+    decodeURIComponent(guid)
+  );
   if (!ledger) notFound();
 
-  const vouchers = await listVouchersForParty(tenant.orgId, ledger.name);
+  const vouchers = await listVouchersForParty(
+    tenant.orgId,
+    active.companyGuid,
+    ledger.name
+  );
   const cr = ledger.closingBalance < 0;
 
   return (

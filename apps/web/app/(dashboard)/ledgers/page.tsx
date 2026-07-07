@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronRight, BookOpen } from "lucide-react";
 import { getSessionTenant } from "@/lib/tenant";
 import { listLedgers } from "@/lib/repo/reports";
+import { getActiveCompany } from "@/lib/repo/companies";
 import { formatSignedCurrency, cn } from "@/lib/utils";
 import { LedgerSearch } from "@/components/ledgers/ledger-search";
 import { EmptyState } from "@/components/empty-state";
@@ -20,7 +21,10 @@ export default async function LedgersPage({
   if (!tenant) redirect("/login");
 
   const { search } = await searchParams;
-  const ledgers = await listLedgers(tenant.orgId, { search });
+  const active = await getActiveCompany(tenant.orgId);
+  const ledgers = active
+    ? await listLedgers(tenant.orgId, active.companyGuid, { search })
+    : [];
 
   return (
     <div className="space-y-6">

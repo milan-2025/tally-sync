@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { getSessionTenant } from "@/lib/tenant";
 import { getOverview } from "@/lib/repo/reports";
+import { getActiveCompany } from "@/lib/repo/companies";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 import { StatCard } from "@/components/stat-card";
 import { EmptyState } from "@/components/empty-state";
@@ -30,21 +31,24 @@ export default async function OverviewPage() {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
 
-  const s = await getOverview(tenant.orgId);
-  const hasData = s.ledgerCount > 0 || s.voucherCount > 0;
+  const active = await getActiveCompany(tenant.orgId);
+  const s = active ? await getOverview(tenant.orgId, active.companyGuid) : null;
+  const hasData = !!s && (s.ledgerCount > 0 || s.voucherCount > 0);
 
-  const chartData = [
-    ...s.topReceivables.map((r) => ({
-      name: r.name,
-      amount: r.amount,
-      kind: "receivable" as const,
-    })),
-    ...s.topPayables.map((p) => ({
-      name: p.name,
-      amount: p.amount,
-      kind: "payable" as const,
-    })),
-  ];
+  const chartData = s
+    ? [
+        ...s.topReceivables.map((r) => ({
+          name: r.name,
+          amount: r.amount,
+          kind: "receivable" as const,
+        })),
+        ...s.topPayables.map((p) => ({
+          name: p.name,
+          amount: p.amount,
+          kind: "payable" as const,
+        })),
+      ]
+    : [];
 
   return (
     <div className="space-y-6">
@@ -57,7 +61,7 @@ export default async function OverviewPage() {
         </div>
         <Badge variant="outline" className="gap-1.5">
           <RefreshCw className="size-3" />
-          Last sync {formatRelativeTime(s.lastSyncedAt)}
+          Last sync {formatRelativeTime(s?.lastSyncedAt ?? null)}
         </Badge>
       </div>
 

@@ -33,10 +33,11 @@ export interface ListLedgersOptions {
 
 export async function listLedgers(
   tenantId: string,
+  companyGuid: string,
   opts: ListLedgersOptions = {}
 ): Promise<LedgerView[]> {
   await connectToDatabase();
-  const filter: Record<string, unknown> = { orgId: oid(tenantId) };
+  const filter: Record<string, unknown> = { orgId: oid(tenantId), companyGuid };
   if (opts.search && opts.search.trim()) {
     filter.name = { $regex: escapeRegex(opts.search.trim()), $options: "i" };
   }
@@ -50,21 +51,27 @@ export async function listLedgers(
 
 export async function getLedgerByGuid(
   tenantId: string,
+  companyGuid: string,
   tallyGuid: string
 ): Promise<LedgerView | null> {
   await connectToDatabase();
-  const doc = await Ledger.findOne({ orgId: oid(tenantId), tallyGuid }).lean();
+  const doc = await Ledger.findOne({
+    orgId: oid(tenantId),
+    companyGuid,
+    tallyGuid,
+  }).lean();
   return doc ? toLedgerView(doc) : null;
 }
 
 /** Vouchers referencing a ledger by party name (drill-down from a ledger). */
 export async function listVouchersForParty(
   tenantId: string,
+  companyGuid: string,
   partyName: string,
   limit = 100
 ) {
   await connectToDatabase();
-  const docs = await Voucher.find({ orgId: oid(tenantId), partyName })
+  const docs = await Voucher.find({ orgId: oid(tenantId), companyGuid, partyName })
     .sort({ date: -1 })
     .limit(limit)
     .lean();
@@ -81,12 +88,14 @@ export async function listVouchersForParty(
 
 export async function listOutstandings(
   tenantId: string,
+  companyGuid: string,
   kind: "receivable" | "payable"
 ): Promise<OutstandingView[]> {
   await connectToDatabase();
   const parents = kind === "receivable" ? RECEIVABLE_PARENTS : PAYABLE_PARENTS;
   const docs = await Ledger.find({
     orgId: oid(tenantId),
+    companyGuid,
     parent: { $in: parents },
     closingBalance: { $ne: 0 },
   })
@@ -102,21 +111,24 @@ export async function listOutstandings(
   }));
 }
 
-export async function getOverview(tenantId: string): Promise<OverviewSummary> {
+export async function getOverview(
+  tenantId: string,
+  companyGuid: string
+): Promise<OverviewSummary> {
   await connectToDatabase();
   const orgId = oid(tenantId);
 
   const [cashBankAgg, receivables, payables, ledgerCount, voucherCount, sync] =
     await Promise.all([
       Ledger.aggregate<{ total: number }>([
-        { $match: { orgId, parent: { $in: CASH_BANK_PARENTS } } },
+        { $match: { orgId, companyGuid, parent: { $in: CASH_BANK_PARENTS } } },
         { $group: { _id: null, total: { $sum: "$closingBalance" } } },
       ]),
-      listOutstandings(tenantId, "receivable"),
-      listOutstandings(tenantId, "payable"),
-      Ledger.countDocuments({ orgId }),
-      Voucher.countDocuments({ orgId }),
-      SyncState.find({ orgId }).sort({ lastSyncedAt: -1 }).limit(1).lean(),
+      listOutstandings(tenantId, companyGuid, "receivable"),
+      listOutstandings(tenantId, companyGuid, "payable"),
+      Ledger.countDocuments({ orgId, companyGuid }),
+      Voucher.countDocuments({ orgId, companyGuid }),
+      SyncState.find({ orgId, companyGuid }).sort({ lastSyncedAt: -1 }).limit(1).lean(),
     ]);
 
   const totalReceivables = receivables.reduce((s, r) => s + r.amount, 0);

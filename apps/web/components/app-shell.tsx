@@ -19,6 +19,10 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
+  CompanySwitcher,
+  type SwitcherCompany,
+} from "@/components/company-switcher";
+import {
   Sheet,
   SheetContent,
   SheetTrigger,
@@ -120,9 +124,11 @@ function UserMenu({ name, email }: { name: string; email: string }) {
 
 export function AppShell({
   user,
+  companies,
   children,
 }: {
   user: { name: string; email: string };
+  companies: SwitcherCompany[];
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -137,7 +143,10 @@ export function AppShell({
         <div className="px-2 py-2">
           <Logo />
         </div>
-        <div className="mt-6 flex-1">
+        <div className="mt-4 px-1">
+          <CompanySwitcher companies={companies} />
+        </div>
+        <div className="mt-4 flex-1">
           <NavLinks />
         </div>
         <div className="border-t pt-3">
@@ -162,7 +171,13 @@ export function AppShell({
                   </div>
                 </SheetTitle>
               </SheetHeader>
-              <div className="flex-1 px-3">
+              <div className="px-3 pt-3">
+                <CompanySwitcher
+                  companies={companies}
+                  onNavigate={() => setOpen(false)}
+                />
+              </div>
+              <div className="mt-3 flex-1 px-3">
                 <NavLinks onNavigate={() => setOpen(false)} />
               </div>
               <div className="border-t p-3">

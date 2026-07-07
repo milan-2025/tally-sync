@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionTenant } from "@/lib/tenant";
 import { listLedgers } from "@/lib/repo/reports";
+import { getActiveCompany } from "@/lib/repo/companies";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,9 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const search = searchParams.get("search") ?? undefined;
-  const ledgers = await listLedgers(tenant.orgId, { search });
+  const active = await getActiveCompany(tenant.orgId);
+  const ledgers = active
+    ? await listLedgers(tenant.orgId, active.companyGuid, { search })
+    : [];
   return NextResponse.json({ ledgers });
 }
