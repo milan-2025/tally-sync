@@ -156,6 +156,18 @@ begin
     Exec(ExpandConstant('{sys}\schtasks.exe'), TaskCmd, '', SW_HIDE,
       ewWaitUntilTerminated, Code);
 
+    { 2b. schtasks bakes in laptop-hostile defaults: it WON'T start on battery,
+      stops if you unplug, and kills the process after 72h. On the many Tally
+      PCs that are laptops this silently prevents the connector from ever
+      running. Relax those settings via PowerShell (preserves the trigger,
+      action and SYSTEM principal — only the Settings block is replaced). }
+    Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -Command "Set-ScheduledTask -TaskName ''' +
+      '{#TaskName}' + ''' -Settings (New-ScheduledTaskSettingsSet ' +
+      '-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable ' +
+      '-ExecutionTimeLimit ([TimeSpan]::Zero))"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code);
+
     { 3. Start it now so the user doesn't have to reboot. }
     Exec(ExpandConstant('{sys}\schtasks.exe'),
       '/Run /TN "' + '{#TaskName}' + '"', '', SW_HIDE,
