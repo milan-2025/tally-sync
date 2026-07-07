@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   KeyRound,
@@ -13,6 +13,8 @@ import {
   Circle,
   Clock,
   RefreshCw,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import type { DeviceView } from "@/lib/repo/devices";
 import type { CompanyView } from "@/lib/repo/companies";
@@ -27,6 +29,12 @@ import {
   CardDescription,
   CardContent,
 } from "@/components/ui/card";
+
+// A connector reports in every ~2 min; treat it as online if seen within this
+// window, and stop showing a resync as "pending" once this long has passed with
+// no report (so an offline connector can't lock the button forever).
+const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+const RESYNC_WAIT_MS = 5 * 60 * 1000;
 
 export function ConnectorsClient({
   initialDevices,
@@ -44,6 +52,14 @@ export function ConnectorsClient({
   const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Re-render periodically so online/offline and the resync timeout stay current
+  // without a manual refresh.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
   async function generate() {
     setGenerating(true);
@@ -236,10 +252,20 @@ export function ConnectorsClient({
             <div className="divide-y border-t">
               {devices.map((d) => {
                 const revoked = !!d.revokedAt;
-                // Requested but the connector hasn't reported back since → pending.
+                const lastSeenMs = d.lastSeenAt ? Date.parse(d.lastSeenAt) : 0;
+                const online = lastSeenMs > 0 && now - lastSeenMs < ONLINE_WINDOW_MS;
+                const requestedMs = d.resyncRequestedAt
+                  ? Date.parse(d.resyncRequestedAt)
+                  : 0;
+                // The connector picked it up once it reported in after the request.
+                const delivered = requestedMs > 0 && lastSeenMs >= requestedMs;
+                // "Pending" only within the wait window; after that we stop
+                // locking the button so an offline connector can't hang it.
                 const resyncPending =
-                  !!d.resyncRequestedAt &&
-                  (!d.lastSeenAt || d.lastSeenAt < d.resyncRequestedAt);
+                  requestedMs > 0 && !delivered && now - requestedMs < RESYNC_WAIT_MS;
+                // Requested, never delivered, and the window elapsed → it didn't run.
+                const resyncStalled =
+                  requestedMs > 0 && !delivered && now - requestedMs >= RESYNC_WAIT_MS;
                 return (
                   <div
                     key={d.id}
@@ -250,17 +276,33 @@ export function ConnectorsClient({
                         <span className="truncate font-medium">{d.label}</span>
                         {revoked ? (
                           <Badge variant="destructive">Revoked</Badge>
+                        ) : online ? (
+                          <Badge variant="success">Online</Badge>
                         ) : (
-                          <Badge variant="success">Active</Badge>
+                          <Badge variant="secondary">Offline</Badge>
                         )}
                         {!revoked && resyncPending && (
                           <Badge variant="secondary">Resync pending</Badge>
                         )}
                       </div>
-                      <div className="mt-0.5 text-xs text-muted-foreground">
-                        Last seen {formatRelativeTime(d.lastSeenAt)} · paired{" "}
-                        {formatRelativeTime(d.createdAt)}
+                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        {!revoked &&
+                          (online ? (
+                            <Wifi className="size-3.5 text-success" />
+                          ) : (
+                            <WifiOff className="size-3.5" />
+                          ))}
+                        <span>
+                          Last seen {formatRelativeTime(d.lastSeenAt)} · paired{" "}
+                          {formatRelativeTime(d.createdAt)}
+                        </span>
                       </div>
+                      {!revoked && resyncStalled && (
+                        <div className="mt-1 text-xs text-amber-600 dark:text-amber-500">
+                          Resync didn’t run — the connector was offline. Click
+                          Resync again once it’s back online.
+                        </div>
+                      )}
                     </div>
                     {!revoked && (
                       <div className="flex items-center gap-2">
@@ -269,7 +311,11 @@ export function ConnectorsClient({
                           size="sm"
                           onClick={() => resync(d.id)}
                           disabled={busyId === d.id || resyncPending}
-                          title="Force a full reload of this connector's data"
+                          title={
+                            online
+                              ? "Force a full reload of this connector's data"
+                              : "Connector is offline — it will resync when it reconnects"
+                          }
                         >
                           {busyId === d.id ? (
                             <Loader2 className="size-4 animate-spin" />
