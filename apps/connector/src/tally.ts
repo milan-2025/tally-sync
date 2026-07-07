@@ -253,11 +253,27 @@ function voucherCollectionRequest(
  * Contra / Journal). Neutral lines are mapped to Tally's convention: a debit is
  * ISDEEMEDPOSITIVE=Yes with a negative AMOUNT, a credit is No with positive.
  */
+const MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/**
+ * Tally's voucher import wants an unambiguous `D-MMM-YYYY` date (e.g. 7-Jul-2026).
+ * Verified against a live TallyPrime: `YYYYMMDD` is rejected with "Voucher date
+ * is missing", while `D-MMM-YYYY` is accepted. Month-name form is also immune to
+ * the company's date-format setting.
+ */
+function tallyImportDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d}-${MONTHS[(m || 1) - 1]}-${y}`;
+}
+
 function voucherImportRequest(
   companyName: string,
   payload: WriteVoucherPayload
 ): string {
-  const date = payload.date.replace(/-/g, ""); // yyyy-mm-dd → yyyymmdd
+  const date = tallyImportDate(payload.date); // yyyy-mm-dd → D-MMM-YYYY
   const lines = payload.lines
     .map((l) => {
       const isDr = l.drCr === "dr";
