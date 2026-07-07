@@ -1,4 +1,10 @@
-import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
+import type {
+  CompanyDTO,
+  LedgerDTO,
+  VoucherDTO,
+  WriteVoucherPayload,
+} from "@tally-sync/shared";
+import type { ImportResult } from "./tally.js";
 
 /**
  * A drop-in stand-in for TallyClient used with `--mock`. It lets us verify the
@@ -36,6 +42,14 @@ export class MockTallyClient {
       led("Purchase Account", "Purchase Accounts", 870000, 0, 131),
       led("GST Payable", "Duties & Taxes", -84200, 0, 140),
     ];
+  }
+
+  async importVoucher(
+    _companyName: string,
+    _payload: WriteVoucherPayload
+  ): Promise<ImportResult> {
+    // No real Tally in mock mode — pretend the create succeeded.
+    return { ok: true, created: 1, altered: 0, lastVchId: `mock-${Date.now()}` };
   }
 
   async listVouchers(): Promise<VoucherDTO[]> {

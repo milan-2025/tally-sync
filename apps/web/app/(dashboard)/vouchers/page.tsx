@@ -1,0 +1,40 @@
+import { redirect } from "next/navigation";
+import { getSessionTenant } from "@/lib/tenant";
+import { listCompanies } from "@/lib/repo/companies";
+import { listLedgers } from "@/lib/repo/reports";
+import { listRecentCommands } from "@/lib/repo/commands";
+import { VoucherForm } from "@/components/vouchers/voucher-form";
+
+export const dynamic = "force-dynamic";
+
+export default async function VouchersPage() {
+  const tenant = await getSessionTenant();
+  if (!tenant) redirect("/login");
+
+  const companies = await listCompanies(tenant.orgId);
+  const active = companies.find((c) => c.isActive) ?? companies[0] ?? null;
+  const [ledgers, recent] = active
+    ? await Promise.all([
+        listLedgers(tenant.orgId),
+        listRecentCommands(tenant.orgId, active.companyGuid),
+      ])
+    : [[], []];
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Vouchers</h1>
+        <p className="text-sm text-muted-foreground">
+          Create Payment, Receipt, Contra and Journal entries — they post to Tally
+          through the connector.
+        </p>
+      </div>
+      <VoucherForm
+        companyGuid={active?.companyGuid ?? null}
+        companyName={active?.companyName ?? null}
+        ledgerNames={ledgers.map((l) => l.name)}
+        recentCommands={recent}
+      />
+    </div>
+  );
+}

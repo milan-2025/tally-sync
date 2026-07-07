@@ -1,12 +1,28 @@
 import axios, { AxiosError } from "axios";
 import { XMLParser } from "fast-xml-parser";
-import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
+import type {
+  CompanyDTO,
+  LedgerDTO,
+  VoucherDTO,
+  WriteVoucherPayload,
+} from "@tally-sync/shared";
 import {
   extractRows,
   transformCompanies,
   transformLedgers,
   transformVouchers,
+  toNumber,
+  toText,
 } from "./transform.js";
+
+/** Outcome of importing one voucher/master into Tally. */
+export interface ImportResult {
+  ok: boolean;
+  created: number;
+  altered: number;
+  lastVchId?: string;
+  error?: string;
+}
 
 /**
  * Talks to TallyPrime over its local XML/HTTP interface (localhost:9000).
@@ -86,6 +102,36 @@ export class TallyClient {
     const xml = voucherCollectionRequest(companyName, fromDate, toDate);
     const data = await this.post(xml);
     return transformVouchers(extractRows(data, "VOUCHER"));
+  }
+
+  /**
+   * Create a voucher in Tally via an Import Data request. Tally assigns the
+   * voucher number and GUID. Returns a parsed result; a Tally-side rejection
+   * (unbalanced, missing ledger, …) comes back as `ok: false` with `error`,
+   * while an unreachable Tally throws (so the caller can retry, not fail).
+   */
+  async importVoucher(
+    companyName: string,
+    payload: WriteVoucherPayload
+  ): Promise<ImportResult> {
+    const data = await this.post(voucherImportRequest(companyName, payload));
+    const created = toNumber(findFirst(data, "CREATED"));
+    const altered = toNumber(findFirst(data, "ALTERED"));
+    const errors = toNumber(findFirst(data, "ERRORS"));
+    const exceptions = toNumber(findFirst(data, "EXCEPTIONS"));
+    const lineError = toText(findFirst(data, "LINEERROR"));
+    const lastVchId = toText(findFirst(data, "LASTVCHID")) || undefined;
+    const ok = errors === 0 && exceptions === 0 && created + altered >= 1;
+    return {
+      ok,
+      created,
+      altered,
+      lastVchId,
+      error: ok
+        ? undefined
+        : lineError ||
+          `Tally rejected the voucher (errors=${errors}, exceptions=${exceptions})`,
+    };
   }
 
   // --- Raw responses (for --diagnose): return Tally's XML verbatim so we can
@@ -200,6 +246,70 @@ function voucherCollectionRequest(
     </DESC>
   </BODY>
 </ENVELOPE>`;
+}
+
+/**
+ * Build an Import Data request for one accounting voucher (Payment / Receipt /
+ * Contra / Journal). Neutral lines are mapped to Tally's convention: a debit is
+ * ISDEEMEDPOSITIVE=Yes with a negative AMOUNT, a credit is No with positive.
+ */
+function voucherImportRequest(
+  companyName: string,
+  payload: WriteVoucherPayload
+): string {
+  const date = payload.date.replace(/-/g, ""); // yyyy-mm-dd → yyyymmdd
+  const lines = payload.lines
+    .map((l) => {
+      const isDr = l.drCr === "dr";
+      const amt = Math.abs(l.amount);
+      return `<ALLLEDGERENTRIES.LIST>
+          <LEDGERNAME>${escapeXml(l.ledgerName)}</LEDGERNAME>
+          <ISDEEMEDPOSITIVE>${isDr ? "Yes" : "No"}</ISDEEMEDPOSITIVE>
+          <AMOUNT>${isDr ? -amt : amt}</AMOUNT>
+        </ALLLEDGERENTRIES.LIST>`;
+    })
+    .join("\n        ");
+  return `<ENVELOPE>
+  <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
+  <BODY><IMPORTDATA>
+    <REQUESTDESC>
+      <REPORTNAME>Vouchers</REPORTNAME>
+      <STATICVARIABLES>
+        <SVCURRENTCOMPANY>${escapeXml(companyName)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+    </REQUESTDESC>
+    <REQUESTDATA>
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <VOUCHER VCHTYPE="${escapeXml(payload.voucherKind)}" ACTION="Create" OBJVIEW="Accounting Voucher View">
+          <DATE>${date}</DATE>
+          <VOUCHERTYPENAME>${escapeXml(payload.voucherKind)}</VOUCHERTYPENAME>
+          <NARRATION>${escapeXml(payload.narration ?? "")}</NARRATION>
+          ${lines}
+        </VOUCHER>
+      </TALLYMESSAGE>
+    </REQUESTDATA>
+  </IMPORTDATA></BODY>
+</ENVELOPE>`;
+}
+
+/** First value of a tag anywhere in a parsed Tally response (case-insensitive). */
+function findFirst(node: unknown, tag: string): unknown {
+  const target = tag.toLowerCase();
+  let found: unknown;
+  const walk = (n: unknown) => {
+    if (found !== undefined || n == null || typeof n !== "object") return;
+    for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
+      if (found !== undefined) return;
+      if (k.toLowerCase() === target) {
+        found = Array.isArray(v) ? v[0] : v;
+        return;
+      }
+      if (Array.isArray(v)) v.forEach(walk);
+      else walk(v);
+    }
+  };
+  walk(node);
+  return found;
 }
 
 // ---------------------------------------------------------------------------

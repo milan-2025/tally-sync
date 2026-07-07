@@ -4,6 +4,7 @@ import { logger } from "./logger.js";
 import { TallyClient } from "./tally.js";
 import { MockTallyClient } from "./mock.js";
 import { runSyncCycle, type TallySource } from "./sync.js";
+import { processCommands } from "./commands.js";
 import { ReauthRequiredError } from "./push.js";
 import { pairWithCode } from "./pairing.js";
 import { loadStore, clearToken } from "./store.js";
@@ -130,6 +131,8 @@ async function main() {
   let stop = false;
   const runCycle = async () => {
     try {
+      // Apply any queued writes first, then read-sync so new records flow back.
+      await processCommands(source, cfg);
       const summary = await runSyncCycle(source, cfg);
       logger.info(summary, "Sync cycle complete");
     } catch (err) {

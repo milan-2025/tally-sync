@@ -1,7 +1,13 @@
 import { readFile, writeFile } from "fs/promises";
 import { resolve } from "path";
-import type { CompanyDTO, LedgerDTO, VoucherDTO } from "@tally-sync/shared";
+import type {
+  CompanyDTO,
+  LedgerDTO,
+  VoucherDTO,
+  WriteVoucherPayload,
+} from "@tally-sync/shared";
 import type { Config } from "./config.js";
+import type { ImportResult } from "./tally.js";
 import { logger } from "./logger.js";
 import { pushBatch, reportCompanies } from "./push.js";
 import { getConfigDir } from "./store.js";
@@ -16,6 +22,10 @@ export interface TallySource {
     fromDate: string,
     toDate: string
   ): Promise<VoucherDTO[]>;
+  importVoucher(
+    companyName: string,
+    payload: WriteVoucherPayload
+  ): Promise<ImportResult>;
 }
 
 interface LocalSyncState {

@@ -1,0 +1,132 @@
+import mongoose from "mongoose";
+import type {
+  CommandAckItem,
+  WriteCommandDTO,
+  WriteVoucherPayload,
+} from "@tally-sync/shared";
+import { connectToDatabase } from "@/lib/mongodb";
+import { WriteCommand, TallyCompany } from "@/lib/models";
+
+/**
+ * Tenant-scoped write-command queue. The dashboard enqueues commands; the
+ * connector pulls pending ones, applies them to Tally, and acks the result.
+ * Tally remains the source of truth — this is just the outbound queue.
+ */
+
+function oid(id: string) {
+  return new mongoose.Types.ObjectId(id);
+}
+
+export interface CommandView {
+  id: string;
+  commandId: string;
+  companyGuid: string;
+  companyName: string;
+  kind: string;
+  status: string;
+  payload: WriteVoucherPayload;
+  lastError: string | null;
+  createdAt: string;
+  appliedAt: string | null;
+}
+
+/** Enqueue a voucher-create command for a company owned by this org. */
+export async function createVoucherCommand(
+  tenantId: string,
+  userId: string,
+  companyGuid: string,
+  payload: WriteVoucherPayload
+): Promise<{ ok: true; commandId: string } | { ok: false; error: string }> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  // The company must belong to this org (never trust a body-supplied guid alone).
+  const company = await TallyCompany.findOne({ orgId, companyGuid }).lean();
+  if (!company) return { ok: false, error: "Unknown company" };
+
+  const commandId = crypto.randomUUID();
+  await WriteCommand.create({
+    orgId,
+    companyGuid,
+    companyName: company.companyName,
+    commandId,
+    kind: "voucher.create",
+    payload,
+    status: "pending",
+    createdBy: oid(userId),
+  });
+  return { ok: true, commandId };
+}
+
+/** Pending commands for a connector to apply, oldest first (FIFO). */
+export async function listPendingCommands(
+  tenantId: string
+): Promise<WriteCommandDTO[]> {
+  await connectToDatabase();
+  const docs = await WriteCommand.find({
+    orgId: oid(tenantId),
+    status: "pending",
+  })
+    .sort({ createdAt: 1 })
+    .limit(50)
+    .lean();
+  return docs.map((d) => ({
+    commandId: d.commandId,
+    companyGuid: d.companyGuid,
+    companyName: d.companyName,
+    kind: d.kind as WriteCommandDTO["kind"],
+    payload: d.payload as WriteVoucherPayload,
+  }));
+}
+
+/** Apply the connector's acks (status + tally result / error). */
+export async function ackCommands(
+  tenantId: string,
+  acks: CommandAckItem[]
+): Promise<number> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+  let updated = 0;
+  for (const a of acks) {
+    const res = await WriteCommand.updateOne(
+      { orgId, commandId: a.commandId, status: "pending" },
+      {
+        $set: {
+          status: a.status,
+          lastError: a.status === "failed" ? a.error ?? "Unknown error" : null,
+          tallyResult: a.tally ?? null,
+          appliedAt: a.status === "applied" ? new Date() : null,
+        },
+        $inc: { attempts: 1 },
+      }
+    );
+    updated += res.modifiedCount;
+  }
+  return updated;
+}
+
+/** Recent commands for the dashboard status list. */
+export async function listRecentCommands(
+  tenantId: string,
+  companyGuid?: string
+): Promise<CommandView[]> {
+  await connectToDatabase();
+  const filter: Record<string, unknown> = { orgId: oid(tenantId) };
+  if (companyGuid) filter.companyGuid = companyGuid;
+  const docs = await WriteCommand.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(25)
+    .lean();
+  return docs.map((d) => ({
+    id: d._id.toString(),
+    commandId: d.commandId,
+    companyGuid: d.companyGuid,
+    companyName: d.companyName,
+    kind: d.kind,
+    status: d.status,
+    payload: d.payload as WriteVoucherPayload,
+    lastError: d.lastError ?? null,
+    createdAt: d.createdAt.toISOString(),
+    appliedAt: d.appliedAt?.toISOString() ?? null,
+  }));
+}

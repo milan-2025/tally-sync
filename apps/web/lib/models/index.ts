@@ -232,3 +232,52 @@ SyncStateSchema.index({ orgId: 1, companyGuid: 1, entityType: 1 }, { unique: tru
 export const SyncState: Model<SyncStateDoc> =
   (models.SyncState as Model<SyncStateDoc>) ||
   model<SyncStateDoc>("SyncState", SyncStateSchema, "syncState");
+
+// ---------------------------------------------------------------------------
+// WriteCommand — queued write the connector applies into Tally (Phase A).
+// Tally stays the source of truth; this is just the outbound command queue.
+// ---------------------------------------------------------------------------
+export interface WriteCommandDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  companyGuid: string;
+  companyName: string;
+  commandId: string; // client-generated idempotency key (unique per org)
+  kind: string; // "voucher.create"
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  payload: any; // normalized WriteVoucherPayload; connector builds the XML
+  status: "pending" | "applied" | "failed" | "canceled";
+  attempts: number;
+  lastError: string | null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  tallyResult: any | null;
+  createdBy: mongoose.Types.ObjectId;
+  createdAt: Date;
+  appliedAt: Date | null;
+}
+
+const WriteCommandSchema = new Schema<WriteCommandDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  companyGuid: { type: String, required: true },
+  companyName: { type: String, default: "" },
+  commandId: { type: String, required: true },
+  kind: { type: String, required: true },
+  payload: { type: Schema.Types.Mixed, required: true },
+  status: {
+    type: String,
+    enum: ["pending", "applied", "failed", "canceled"],
+    default: "pending",
+  },
+  attempts: { type: Number, default: 0 },
+  lastError: { type: String, default: null },
+  tallyResult: { type: Schema.Types.Mixed, default: null },
+  createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  createdAt: { type: Date, default: Date.now },
+  appliedAt: { type: Date, default: null },
+});
+WriteCommandSchema.index({ orgId: 1, commandId: 1 }, { unique: true });
+WriteCommandSchema.index({ orgId: 1, status: 1, createdAt: 1 });
+
+export const WriteCommand: Model<WriteCommandDoc> =
+  (models.WriteCommand as Model<WriteCommandDoc>) ||
+  model<WriteCommandDoc>("WriteCommand", WriteCommandSchema, "writeCommands");

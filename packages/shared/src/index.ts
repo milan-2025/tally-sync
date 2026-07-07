@@ -112,6 +112,66 @@ export interface CompaniesReportResponse {
   resyncRequestedAt: string | null;
 }
 
+// --- Write-back / command queue (Phase A) ---
+
+/** The four "simple" accounting vouchers built first. */
+export type VoucherKind = "Payment" | "Receipt" | "Contra" | "Journal";
+
+/** One ledger line of a voucher, in a neutral (non-Tally) form. */
+export interface VoucherLineInput {
+  ledgerName: string;
+  drCr: "dr" | "cr";
+  amount: number; // always positive; drCr carries the direction
+}
+
+/** Normalized voucher the app queues; the connector turns this into Tally XML. */
+export interface WriteVoucherPayload {
+  voucherKind: VoucherKind;
+  date: string; // ISO yyyy-mm-dd
+  narration?: string;
+  lines: VoucherLineInput[];
+}
+
+export type WriteCommandKind = "voucher.create";
+export type WriteCommandStatus =
+  | "pending"
+  | "applied"
+  | "failed"
+  | "canceled";
+
+/** A queued write, as the connector receives it. */
+export interface WriteCommandDTO {
+  commandId: string;
+  companyGuid: string;
+  companyName: string;
+  kind: WriteCommandKind;
+  payload: WriteVoucherPayload;
+}
+
+/** Result of applying one command into Tally (connector → server). */
+export interface CommandAckItem {
+  commandId: string;
+  status: "applied" | "failed";
+  tally?: { created: number; altered: number; lastVchId?: string };
+  error?: string;
+}
+
+/** Connector → POST /api/commands/ack */
+export interface CommandsAckRequest {
+  acks: CommandAckItem[];
+}
+
+/** Server → connector: GET /api/commands (pending work for this device's org). */
+export interface PendingCommandsResponse {
+  commands: WriteCommandDTO[];
+}
+
+/** Dashboard → POST /api/commands/vouchers (create a voucher command). */
+export interface CreateVoucherRequest {
+  companyGuid: string;
+  payload: WriteVoucherPayload;
+}
+
 /** Overview KPIs for the dashboard home. */
 export interface OverviewSummary {
   cashAndBank: number;

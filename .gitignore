@@ -15,6 +15,7 @@ release
 # connector local state + paired credentials
 .sync-state.json
 .connector-config.json
+.commands-applied.json
 
 # connector --diagnose output (raw Tally XML dumps)
 diag-*.xml

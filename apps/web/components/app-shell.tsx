@@ -13,6 +13,7 @@ import {
   TrendingUp,
   Menu,
   LogOut,
+  FilePlus2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ import {
 
 const NAV = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+  { href: "/vouchers", label: "Vouchers", icon: FilePlus2 },
   { href: "/ledgers", label: "Ledgers", icon: BookOpen },
   { href: "/outstandings", label: "Outstandings", icon: Wallet },
   { href: "/connectors", label: "Connectors", icon: PlugZap },
