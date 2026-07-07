@@ -62,6 +62,7 @@ async function test() {
           <STATICVARIABLES>
             <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
             <SVCURRENTCOMPANY>TEST_DIGIMILES</SVCURRENTCOMPANY>
+            <SVTODATE>20260731</SVTODATE>
           </STATICVARIABLES>
           <TDL><TDLMESSAGE>
             <COLLECTION NAME="TallySyncLedgersProbe2" ISMODIFY="No">

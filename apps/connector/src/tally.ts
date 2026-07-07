@@ -233,6 +233,7 @@ function collectionRequest(
     <DESC>
       <STATICVARIABLES>
         <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVTODATE>20991231</SVTODATE>
         ${companyVar}
       </STATICVARIABLES>
       <TDL><TDLMESSAGE>
