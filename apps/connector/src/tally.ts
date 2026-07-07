@@ -290,12 +290,15 @@ function voucherImportRequest(
       <REPORTNAME>Vouchers</REPORTNAME>
       <STATICVARIABLES>
         <SVCURRENTCOMPANY>${escapeXml(companyName)}</SVCURRENTCOMPANY>
+        <SVFROMDATE>${date}</SVFROMDATE>
+        <SVTODATE>${date}</SVTODATE>
       </STATICVARIABLES>
     </REQUESTDESC>
     <REQUESTDATA>
       <TALLYMESSAGE xmlns:UDF="TallyUDF">
         <VOUCHER VCHTYPE="${escapeXml(payload.voucherKind)}" ACTION="Create" OBJVIEW="Accounting Voucher View">
           <DATE>${date}</DATE>
+          <EFFECTIVEDATE>${date}</EFFECTIVEDATE>
           <VOUCHERTYPENAME>${escapeXml(payload.voucherKind)}</VOUCHERTYPENAME>
           <NARRATION>${escapeXml(payload.narration ?? "")}</NARRATION>
           ${lines}
