@@ -16,15 +16,27 @@ function oid(tenantId: string) {
   return new mongoose.Types.ObjectId(tenantId);
 }
 
-// Tally group names we treat as cash/bank, receivables and payables.
-const CASH_BANK_PARENTS = [
-  "Cash-in-Hand",
-  "Bank Accounts",
-  "Bank OD A/c",
-  "Bank OCC A/c",
-];
+// Tally group names, by nature. NOTE: matched on a ledger's DIRECT parent, so a
+// custom sub-group (e.g. "HDFC" under "Bank Accounts") is missed until we sync
+// the group hierarchy — a known Phase C follow-up.
+const CASH_PARENTS = ["Cash-in-Hand"];
+const BANK_PARENTS = ["Bank Accounts", "Bank OD A/c", "Bank OCC A/c"];
 const RECEIVABLE_PARENTS = ["Sundry Debtors"];
 const PAYABLE_PARENTS = ["Sundry Creditors"];
+const INCOME_PARENTS = [
+  "Sales Accounts",
+  "Direct Incomes",
+  "Indirect Incomes",
+  "Income (Direct)",
+  "Income (Indirect)",
+];
+const EXPENSE_PARENTS = [
+  "Purchase Accounts",
+  "Direct Expenses",
+  "Indirect Expenses",
+  "Expenses (Direct)",
+  "Expenses (Indirect)",
+];
 
 export interface ListLedgersOptions {
   search?: string;
@@ -131,26 +143,79 @@ export async function getOverview(
   await connectToDatabase();
   const orgId = oid(tenantId);
 
-  const [cashBankAgg, receivables, payables, ledgerCount, voucherCount, sync] =
-    await Promise.all([
-      Ledger.aggregate<{ total: number }>([
-        { $match: { orgId, companyGuid, parent: { $in: CASH_BANK_PARENTS } } },
-        { $group: { _id: null, total: { $sum: "$closingBalance" } } },
-      ]),
-      listOutstandings(tenantId, companyGuid, "receivable"),
-      listOutstandings(tenantId, companyGuid, "payable"),
-      Ledger.countDocuments({ orgId, companyGuid }),
-      Voucher.countDocuments({ orgId, companyGuid }),
-      SyncState.find({ orgId, companyGuid }).sort({ lastSyncedAt: -1 }).limit(1).lean(),
+  // Sum ledger closing balances for a set of groups. Balances are Dr-positive.
+  const sumBalance = async (parents: string[]) => {
+    const agg = await Ledger.aggregate<{ total: number }>([
+      { $match: { orgId, companyGuid, parent: { $in: parents } } },
+      { $group: { _id: null, total: { $sum: "$closingBalance" } } },
     ]);
+    return agg[0]?.total ?? 0;
+  };
+
+  // Sum today's voucher totals for the given voucher types.
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const start = new Date(`${todayStr}T00:00:00.000Z`);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  const sumTodayVouchers = async (types: string[]) => {
+    const agg = await Voucher.aggregate<{ total: number }>([
+      {
+        $match: {
+          orgId,
+          companyGuid,
+          voucherType: { $in: types },
+          date: { $gte: start, $lt: end },
+        },
+      },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]);
+    return agg[0]?.total ?? 0;
+  };
+
+  const [
+    cash,
+    bank,
+    incomeBal,
+    expense,
+    receivables,
+    payables,
+    todaySales,
+    todayPurchases,
+    todayPayments,
+    ledgerCount,
+    voucherCount,
+    sync,
+  ] = await Promise.all([
+    sumBalance(CASH_PARENTS),
+    sumBalance(BANK_PARENTS),
+    sumBalance(INCOME_PARENTS),
+    sumBalance(EXPENSE_PARENTS),
+    listOutstandings(tenantId, companyGuid, "receivable"),
+    listOutstandings(tenantId, companyGuid, "payable"),
+    sumTodayVouchers(["Sales"]),
+    sumTodayVouchers(["Purchase"]),
+    sumTodayVouchers(["Payment"]),
+    Ledger.countDocuments({ orgId, companyGuid }),
+    Voucher.countDocuments({ orgId, companyGuid }),
+    SyncState.find({ orgId, companyGuid }).sort({ lastSyncedAt: -1 }).limit(1).lean(),
+  ]);
 
   const totalReceivables = receivables.reduce((s, r) => s + r.amount, 0);
   const totalPayables = payables.reduce((s, r) => s + Math.abs(r.amount), 0);
+  // Income ledgers are Cr (negative balance); flip to a positive income figure.
+  const income = -incomeBal;
 
   return {
-    cashAndBank: cashBankAgg[0]?.total ?? 0,
+    cash,
+    bank,
+    cashAndBank: cash + bank,
     totalReceivables,
     totalPayables,
+    todaySales,
+    todayPurchases,
+    todayPayments,
+    income,
+    expense,
+    profitLoss: income - expense,
     ledgerCount,
     voucherCount,
     lastSyncedAt: sync[0]?.lastSyncedAt?.toISOString() ?? null,

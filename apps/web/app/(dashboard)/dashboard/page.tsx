@@ -2,10 +2,14 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import {
   Wallet,
+  Landmark,
   ArrowDownLeft,
   ArrowUpRight,
-  BookOpen,
+  ShoppingCart,
+  Package,
   Receipt,
+  TrendingUp,
+  TrendingDown,
   RefreshCw,
   Inbox,
 } from "lucide-react";
@@ -73,12 +77,18 @@ export default async function OverviewPage() {
         />
       ) : (
         <>
-          {/* KPI grid — 1 col on phones, 2 on small, 4 on large. */}
+          {/* Balances — 1 col on phones, 2 on small, 4 on large. */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
-              label="Cash & Bank"
-              value={formatCurrency(s.cashAndBank)}
+              label="Cash"
+              value={formatCurrency(s.cash)}
               icon={Wallet}
+              tone="default"
+            />
+            <StatCard
+              label="Bank"
+              value={formatCurrency(s.bank)}
+              icon={Landmark}
               tone="default"
             />
             <StatCard
@@ -95,11 +105,36 @@ export default async function OverviewPage() {
               tone="negative"
               hint={`${s.topPayables.length} parties you owe`}
             />
+          </div>
+
+          {/* Today's activity + profitability. */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
-              label="Ledgers"
-              value={s.ledgerCount.toLocaleString("en-IN")}
-              icon={BookOpen}
-              hint={`${s.voucherCount.toLocaleString("en-IN")} vouchers`}
+              label="Today's Sales"
+              value={formatCurrency(s.todaySales)}
+              icon={ShoppingCart}
+              tone="positive"
+            />
+            <StatCard
+              label="Today's Purchases"
+              value={formatCurrency(s.todayPurchases)}
+              icon={Package}
+              tone="default"
+            />
+            <StatCard
+              label="Today's Payments"
+              value={formatCurrency(s.todayPayments)}
+              icon={Receipt}
+              tone="default"
+            />
+            <StatCard
+              label={s.profitLoss >= 0 ? "Profit" : "Loss"}
+              value={formatCurrency(Math.abs(s.profitLoss))}
+              icon={s.profitLoss >= 0 ? TrendingUp : TrendingDown}
+              tone={s.profitLoss >= 0 ? "positive" : "negative"}
+              hint={`Income ${formatCurrency(s.income)} · Expense ${formatCurrency(
+                s.expense
+              )}`}
             />
           </div>
 

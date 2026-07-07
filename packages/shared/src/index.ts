@@ -200,9 +200,19 @@ export interface CreateLedgerRequest {
 
 /** Overview KPIs for the dashboard home. */
 export interface OverviewSummary {
+  cash: number;
+  bank: number;
   cashAndBank: number;
   totalReceivables: number;
   totalPayables: number;
+  /** Today's activity, summed from voucher totals by type. */
+  todaySales: number;
+  todayPurchases: number;
+  todayPayments: number;
+  /** Profit & Loss, derived from income/expense ledger balances. */
+  income: number;
+  expense: number;
+  profitLoss: number;
   ledgerCount: number;
   voucherCount: number;
   lastSyncedAt: string | null;
