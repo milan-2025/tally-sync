@@ -7,6 +7,8 @@ import type { WriteVoucherPayload } from "@tally-sync/shared";
 import type { CommandView } from "@/lib/repo/commands";
 import type { OutstandingView } from "@tally-sync/shared";
 import { cn, formatRelativeTime, formatCurrency } from "@/lib/utils";
+import { GstSection } from "@/components/gst-section";
+import { DEFAULT_GST, gstTaxLines } from "@/lib/gst";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -50,6 +52,7 @@ export function PurchaseForm({
   const [date, setDate] = useState(today());
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState<Line[]>([{ ledger: "", amount: "" }]);
+  const [gst, setGst] = useState(DEFAULT_GST);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,7 +60,10 @@ export function PurchaseForm({
     const n = Number(s);
     return Number.isFinite(n) ? n : 0;
   };
-  const total = lines.reduce((s, l) => s + num(l.amount), 0);
+  const taxable = lines.reduce((s, l) => s + num(l.amount), 0);
+  const taxLines = gstTaxLines(taxable, gst);
+  const gstAmount = taxLines.reduce((s, t) => s + t.amount, 0);
+  const total = taxable + gstAmount;
   const complete =
     !!supplier.trim() && lines.every((l) => l.ledger.trim() && num(l.amount) > 0);
   const canSubmit = !!companyGuid && complete && total > 0 && !busy;
@@ -77,6 +83,9 @@ export function PurchaseForm({
     setBusy(true);
     setError(null);
     const isReturn = mode === "return";
+    // Purchase: lines + GST are debited, supplier credited with the grand total.
+    // Return (Debit Note): reversed.
+    const lineDrCr = (isReturn ? "cr" : "dr") as "dr" | "cr";
     const payload: WriteVoucherPayload = {
       voucherKind: isReturn ? "Debit Note" : "Purchase",
       date,
@@ -84,8 +93,13 @@ export function PurchaseForm({
       lines: [
         ...lines.map((l) => ({
           ledgerName: l.ledger.trim(),
-          drCr: (isReturn ? "cr" : "dr") as "dr" | "cr",
+          drCr: lineDrCr,
           amount: num(l.amount),
+        })),
+        ...taxLines.map((t) => ({
+          ledgerName: t.ledgerName,
+          drCr: lineDrCr,
+          amount: t.amount,
         })),
         {
           ledgerName: supplier.trim(),
@@ -223,11 +237,21 @@ export function PurchaseForm({
             />
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border bg-muted/40 px-4 py-2.5 text-sm">
-            <span className="text-muted-foreground">
-              {mode === "invoice" ? "Payable to supplier" : "Reduce payable"}
-            </span>
-            <span className="font-semibold tabular-nums">{formatCurrency(total)}</span>
+          <GstSection ledgerNames={ledgerNames} value={gst} onChange={setGst} />
+
+          <div className="rounded-lg border bg-muted/40 px-4 py-2.5 text-sm">
+            {gst.rate > 0 && (
+              <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
+                <span>Taxable {formatCurrency(taxable)}</span>
+                <span>GST {formatCurrency(gstAmount)}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">
+                {mode === "invoice" ? "Payable to supplier" : "Reduce payable"}
+              </span>
+              <span className="font-semibold tabular-nums">{formatCurrency(total)}</span>
+            </div>
           </div>
 
           {error && <p className="text-sm text-destructive">{error}</p>}
