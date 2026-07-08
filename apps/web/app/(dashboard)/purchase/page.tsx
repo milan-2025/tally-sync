@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import type { WriteVoucherPayload } from "@tally-sync/shared";
 import { getSessionTenant } from "@/lib/tenant";
+import { can } from "@/lib/permissions";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { listRecentCommands } from "@/lib/repo/commands";
 import { listLedgers, listPartyNames, listOutstandings } from "@/lib/repo/reports";
@@ -13,6 +14,7 @@ const PURCHASE_KINDS = ["Purchase", "Debit Note"];
 export default async function PurchasePage() {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
+  if (!can(tenant.role, "post")) redirect("/dashboard");
 
   const active = await getActiveCompany(tenant.orgId);
   const [ledgers, suppliers, vendorOutstanding, recent] = active

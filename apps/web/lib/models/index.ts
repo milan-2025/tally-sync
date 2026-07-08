@@ -35,7 +35,7 @@ export interface UserDoc {
   email: string;
   name?: string;
   passwordHash: string;
-  role: "owner" | "member";
+  role: "owner" | "manager" | "staff" | "viewer" | "member";
   createdAt: Date;
 }
 
@@ -44,7 +44,11 @@ const UserSchema = new Schema<UserDoc>({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   name: { type: String },
   passwordHash: { type: String, required: true },
-  role: { type: String, enum: ["owner", "member"], default: "owner" },
+  role: {
+    type: String,
+    enum: ["owner", "manager", "staff", "viewer", "member"],
+    default: "owner",
+  },
   createdAt: { type: Date, default: Date.now },
 });
 
@@ -276,6 +280,33 @@ TallyGroupSchema.index({ orgId: 1, companyGuid: 1, name: 1 });
 export const TallyGroup: Model<TallyGroupDoc> =
   (models.TallyGroup as Model<TallyGroupDoc>) ||
   model<TallyGroupDoc>("TallyGroup", TallyGroupSchema, "tallyGroups");
+
+// ---------------------------------------------------------------------------
+// AuditLog — an append-only record of who did what (writes, admin actions).
+// ---------------------------------------------------------------------------
+export interface AuditLogDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  userId: mongoose.Types.ObjectId | null;
+  userEmail: string;
+  action: string;
+  detail: string;
+  createdAt: Date;
+}
+
+const AuditLogSchema = new Schema<AuditLogDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  userId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  userEmail: { type: String, default: "" },
+  action: { type: String, required: true },
+  detail: { type: String, default: "" },
+  createdAt: { type: Date, default: Date.now },
+});
+AuditLogSchema.index({ orgId: 1, createdAt: -1 });
+
+export const AuditLog: Model<AuditLogDoc> =
+  (models.AuditLog as Model<AuditLogDoc>) ||
+  model<AuditLogDoc>("AuditLog", AuditLogSchema, "auditLogs");
 
 // ---------------------------------------------------------------------------
 // WriteCommand — queued write the connector applies into Tally (Phase A).

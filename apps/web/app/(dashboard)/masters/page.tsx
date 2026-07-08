@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
+import { can } from "@/lib/permissions";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { listRecentCommands } from "@/lib/repo/commands";
 import { listGroupInfo } from "@/lib/repo/groups";
@@ -23,6 +24,7 @@ const STANDARD_GROUPS = [
 export default async function MastersPage() {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
+  if (!can(tenant.role, "post")) redirect("/dashboard");
 
   const active = await getActiveCompany(tenant.orgId);
   const [recent, groupInfo] = active

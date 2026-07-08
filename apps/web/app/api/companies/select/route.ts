@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionTenant } from "@/lib/tenant";
+import { requireCapability } from "@/lib/tenant";
 import { setActiveCompany } from "@/lib/repo/companies";
+import { writeAudit } from "@/lib/repo/audit";
 
 export const runtime = "nodejs";
 
@@ -9,10 +10,9 @@ const schema = z.object({ companyGuid: z.string().min(1) });
 
 /** Dashboard picks which company the connector should sync. */
 export async function POST(req: Request) {
-  const tenant = await getSessionTenant();
-  if (!tenant) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const gate = await requireCapability("post");
+  if (gate.error) return gate.error;
+  const { tenant } = gate;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -23,5 +23,6 @@ export async function POST(req: Request) {
   if (!ok) {
     return NextResponse.json({ error: "Company not found" }, { status: 404 });
   }
+  await writeAudit(tenant, "company.select", parsed.data.companyGuid);
   return NextResponse.json({ ok: true });
 }

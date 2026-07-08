@@ -21,6 +21,7 @@ export default async function DashboardLayout({
         name: session.user.name ?? session.user.email ?? "User",
         email: session.user.email ?? "",
       }}
+      role={session.user.role ?? "member"}
       companies={companies.map((c) => ({
         companyGuid: c.companyGuid,
         companyName: c.companyName,

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionTenant } from "@/lib/tenant";
+import { requireCapability } from "@/lib/tenant";
 import { createLedgerCommand } from "@/lib/repo/commands";
+import { writeAudit } from "@/lib/repo/audit";
 
 export const runtime = "nodejs";
 
@@ -18,10 +19,9 @@ const schema = z.object({
 
 /** Dashboard enqueues a master (ledger) for the connector to create in Tally. */
 export async function POST(req: Request) {
-  const tenant = await getSessionTenant();
-  if (!tenant) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const gate = await requireCapability("post");
+  if (gate.error) return gate.error;
+  const { tenant } = gate;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -40,5 +40,10 @@ export async function POST(req: Request) {
   if (!res.ok) {
     return NextResponse.json({ error: res.error }, { status: 400 });
   }
+  await writeAudit(
+    tenant,
+    "master.create",
+    `${parsed.data.payload.masterKind}: ${parsed.data.payload.name} (${parsed.data.payload.parent})`
+  );
   return NextResponse.json({ ok: true, commandId: res.commandId });
 }

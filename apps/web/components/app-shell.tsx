@@ -17,8 +17,11 @@ import {
   Users,
   ShoppingCart,
   Tag,
+  ScrollText,
+  Shield,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { can, type Capability } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -42,15 +45,17 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 
-const NAV = [
-  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { href: "/vouchers", label: "Vouchers", icon: FilePlus2 },
-  { href: "/purchase", label: "Purchase", icon: ShoppingCart },
-  { href: "/sales", label: "Sales", icon: Tag },
-  { href: "/masters", label: "Masters", icon: Users },
-  { href: "/ledgers", label: "Ledgers", icon: BookOpen },
-  { href: "/outstandings", label: "Outstandings", icon: Wallet },
-  { href: "/connectors", label: "Connectors", icon: PlugZap },
+const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }[] = [
+  { href: "/dashboard", label: "Overview", icon: LayoutDashboard, cap: "view" },
+  { href: "/vouchers", label: "Vouchers", icon: FilePlus2, cap: "post" },
+  { href: "/purchase", label: "Purchase", icon: ShoppingCart, cap: "post" },
+  { href: "/sales", label: "Sales", icon: Tag, cap: "post" },
+  { href: "/masters", label: "Masters", icon: Users, cap: "post" },
+  { href: "/ledgers", label: "Ledgers", icon: BookOpen, cap: "view" },
+  { href: "/outstandings", label: "Outstandings", icon: Wallet, cap: "view" },
+  { href: "/connectors", label: "Connectors", icon: PlugZap, cap: "manage" },
+  { href: "/audit", label: "Audit log", icon: ScrollText, cap: "manage" },
+  { href: "/team", label: "Team", icon: Shield, cap: "admin" },
 ];
 
 function Logo() {
@@ -64,11 +69,17 @@ function Logo() {
   );
 }
 
-function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+function NavLinks({
+  role,
+  onNavigate,
+}: {
+  role: string;
+  onNavigate?: () => void;
+}) {
   const pathname = usePathname();
   return (
     <nav className="flex flex-col gap-1">
-      {NAV.map((item) => {
+      {NAV.filter((item) => can(role, item.cap)).map((item) => {
         const active =
           pathname === item.href || pathname.startsWith(item.href + "/");
         const Icon = item.icon;
@@ -130,10 +141,12 @@ function UserMenu({ name, email }: { name: string; email: string }) {
 
 export function AppShell({
   user,
+  role,
   companies,
   children,
 }: {
   user: { name: string; email: string };
+  role: string;
   companies: SwitcherCompany[];
   children: React.ReactNode;
 }) {
@@ -153,7 +166,7 @@ export function AppShell({
           <CompanySwitcher companies={companies} />
         </div>
         <div className="mt-4 flex-1">
-          <NavLinks />
+          <NavLinks role={role} />
         </div>
         <div className="border-t pt-3">
           <UserMenu name={user.name} email={user.email} />
@@ -184,7 +197,7 @@ export function AppShell({
                 />
               </div>
               <div className="mt-3 flex-1 px-3">
-                <NavLinks onNavigate={() => setOpen(false)} />
+                <NavLinks role={role} onNavigate={() => setOpen(false)} />
               </div>
               <div className="border-t p-3">
                 <UserMenu name={user.name} email={user.email} />

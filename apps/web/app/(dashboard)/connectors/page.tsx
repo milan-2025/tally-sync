@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { Download, Monitor } from "lucide-react";
 import { getSessionTenant } from "@/lib/tenant";
+import { can } from "@/lib/permissions";
 import { listDevices } from "@/lib/repo/devices";
 import { listCompanies } from "@/lib/repo/companies";
 import { ConnectorsClient } from "@/components/connectors/connectors-client";
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 export default async function ConnectorsPage() {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
+  if (!can(tenant.role, "manage")) redirect("/dashboard");
 
   const [devices, companies] = await Promise.all([
     listDevices(tenant.orgId),

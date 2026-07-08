@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
+import { can } from "@/lib/permissions";
 import { listCompanies } from "@/lib/repo/companies";
 import { listLedgers } from "@/lib/repo/reports";
 import { listRecentCommands } from "@/lib/repo/commands";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function VouchersPage() {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
+  if (!can(tenant.role, "post")) redirect("/dashboard");
 
   const companies = await listCompanies(tenant.orgId);
   const active = companies.find((c) => c.isActive) ?? companies[0] ?? null;

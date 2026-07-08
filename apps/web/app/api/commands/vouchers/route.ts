@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionTenant } from "@/lib/tenant";
+import { requireCapability } from "@/lib/tenant";
 import { createVoucherCommand } from "@/lib/repo/commands";
+import { writeAudit } from "@/lib/repo/audit";
 
 export const runtime = "nodejs";
 
@@ -32,10 +33,9 @@ const schema = z.object({
 
 /** Dashboard enqueues a voucher for the connector to post into Tally. */
 export async function POST(req: Request) {
-  const tenant = await getSessionTenant();
-  if (!tenant) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const gate = await requireCapability("post");
+  if (gate.error) return gate.error;
+  const { tenant } = gate;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -69,5 +69,10 @@ export async function POST(req: Request) {
   if (!res.ok) {
     return NextResponse.json({ error: res.error }, { status: 400 });
   }
+  await writeAudit(
+    tenant,
+    "voucher.create",
+    `${parsed.data.payload.voucherKind} on ${parsed.data.payload.date} — ₹${dr}`
+  );
   return NextResponse.json({ ok: true, commandId: res.commandId });
 }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionTenant } from "@/lib/tenant";
+import { requireCapability } from "@/lib/tenant";
 import { revokeDevice } from "@/lib/repo/devices";
+import { writeAudit } from "@/lib/repo/audit";
 
 export const runtime = "nodejs";
 
@@ -9,10 +10,9 @@ const schema = z.object({ deviceId: z.string().min(1) });
 
 /** Revoke a device token — immediately stops that connector without touching others. */
 export async function POST(req: Request) {
-  const tenant = await getSessionTenant();
-  if (!tenant) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const gate = await requireCapability("manage");
+  if (gate.error) return gate.error;
+  const { tenant } = gate;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -26,5 +26,6 @@ export async function POST(req: Request) {
       { status: 404 }
     );
   }
+  await writeAudit(tenant, "connector.revoke", `Device ${parsed.data.deviceId}`);
   return NextResponse.json({ ok: true });
 }
