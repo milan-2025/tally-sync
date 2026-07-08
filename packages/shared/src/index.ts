@@ -137,14 +137,16 @@ export interface CompaniesReportResponse {
 
 // --- Write-back / command queue (Phase A) ---
 
-/** The accounting vouchers the app can create (all balanced ledger entries). */
+/** The vouchers the app can create (all balanced ledger entries). */
 export type VoucherKind =
   | "Payment"
   | "Receipt"
   | "Contra"
   | "Journal"
   | "Debit Note"
-  | "Credit Note";
+  | "Credit Note"
+  | "Purchase"
+  | "Sales";
 
 /** One ledger line of a voucher, in a neutral (non-Tally) form. */
 export interface VoucherLineInput {

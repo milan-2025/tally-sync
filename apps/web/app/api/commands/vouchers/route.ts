@@ -21,6 +21,8 @@ const schema = z.object({
       "Journal",
       "Debit Note",
       "Credit Note",
+      "Purchase",
+      "Sales",
     ]),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be yyyy-mm-dd"),
     narration: z.string().max(500).optional(),

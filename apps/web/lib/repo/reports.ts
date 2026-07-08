@@ -43,6 +43,24 @@ export async function listLedgers(
   return docs.map(toLedgerView);
 }
 
+/** Names of ledgers of a given nature (e.g. payable = suppliers), sorted. */
+export async function listPartyNames(
+  tenantId: string,
+  companyGuid: string,
+  kind: "receivable" | "payable"
+): Promise<string[]> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+  const [classifier, docs] = await Promise.all([
+    loadGroupClassifier(tenantId, companyGuid),
+    Ledger.find({ orgId, companyGuid }).select("name parent").lean(),
+  ]);
+  return docs
+    .filter((d) => classifier.natureOf(d.parent) === kind)
+    .map((d) => d.name)
+    .sort();
+}
+
 export async function getLedgerByGuid(
   tenantId: string,
   companyGuid: string,
