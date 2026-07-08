@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { TopLoader } from "@/components/top-loader";
 import { usePathname } from "next/navigation";
@@ -19,6 +19,8 @@ import {
   Tag,
   ScrollText,
   Shield,
+  PanelLeft,
+  PanelLeftClose,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { can, type Capability } from "@/lib/permissions";
@@ -34,7 +36,6 @@ import {
   SheetTrigger,
   SheetHeader,
   SheetTitle,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   DropdownMenu,
@@ -58,22 +59,28 @@ const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }
   { href: "/team", label: "Team", icon: Shield, cap: "admin" },
 ];
 
-function Logo() {
+function Logo({ compact }: { compact?: boolean }) {
   return (
-    <Link href="/dashboard" className="flex items-center gap-2 font-semibold">
-      <div className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
+    <Link
+      href="/dashboard"
+      className="flex items-center gap-2 font-semibold"
+      title="Tally Sync"
+    >
+      <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
         <TrendingUp className="size-4.5" />
       </div>
-      <span>Tally Sync</span>
+      {!compact && <span>Tally Sync</span>}
     </Link>
   );
 }
 
 function NavLinks({
   role,
+  collapsed,
   onNavigate,
 }: {
   role: string;
+  collapsed?: boolean;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
@@ -88,15 +95,17 @@ function NavLinks({
             key={item.href}
             href={item.href}
             onClick={() => onNavigate?.()}
+            title={collapsed ? item.label : undefined}
             className={cn(
-              "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+              "flex items-center rounded-lg text-sm font-medium transition-colors",
+              collapsed ? "justify-center p-2.5" : "gap-3 px-3 py-2",
               active
                 ? "bg-primary/10 text-primary"
                 : "text-muted-foreground hover:bg-accent hover:text-foreground"
             )}
           >
             <Icon className="size-4.5 shrink-0" />
-            <span className="flex-1">{item.label}</span>
+            {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
           </Link>
         );
       })}
@@ -104,7 +113,15 @@ function NavLinks({
   );
 }
 
-function UserMenu({ name, email }: { name: string; email: string }) {
+function UserMenu({
+  name,
+  email,
+  collapsed,
+}: {
+  name: string;
+  email: string;
+  collapsed?: boolean;
+}) {
   const initials = name
     .split(" ")
     .map((s) => s[0])
@@ -114,14 +131,22 @@ function UserMenu({ name, email }: { name: string; email: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent">
+        <button
+          title={collapsed ? `${name} · ${email}` : undefined}
+          className={cn(
+            "flex w-full items-center rounded-lg py-2 text-left transition-colors hover:bg-accent",
+            collapsed ? "justify-center px-0" : "gap-3 px-2"
+          )}
+        >
           <Avatar>
             <AvatarFallback>{initials || "U"}</AvatarFallback>
           </Avatar>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">{name}</div>
-            <div className="truncate text-xs text-muted-foreground">{email}</div>
-          </div>
+          {!collapsed && (
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-medium">{name}</div>
+              <div className="truncate text-xs text-muted-foreground">{email}</div>
+            </div>
+          )}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
@@ -151,30 +176,74 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+
+  // Restore + persist the collapsed preference (client-only).
+  useEffect(() => {
+    setCollapsed(localStorage.getItem("sidebar-collapsed") === "1");
+  }, []);
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      localStorage.setItem("sidebar-collapsed", c ? "0" : "1");
+      return !c;
+    });
 
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[16rem_1fr]">
+    <div
+      className={cn(
+        "min-h-dvh lg:grid",
+        collapsed ? "lg:grid-cols-[4.25rem_1fr]" : "lg:grid-cols-[16rem_1fr]"
+      )}
+    >
       <Suspense fallback={null}>
         <TopLoader />
       </Suspense>
-      {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-dvh flex-col border-r bg-card p-4 lg:flex">
-        <div className="px-2 py-2">
-          <Logo />
+
+      {/* Desktop sidebar — fixed height, only the nav scrolls. */}
+      <aside
+        className={cn(
+          "sticky top-0 hidden h-dvh flex-col border-r bg-card lg:flex",
+          collapsed ? "px-2 py-4" : "p-4"
+        )}
+      >
+        <div
+          className={cn(
+            "flex items-center",
+            collapsed ? "flex-col gap-2" : "justify-between px-1"
+          )}
+        >
+          <Logo compact={collapsed} />
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {collapsed ? (
+              <PanelLeft className="size-4" />
+            ) : (
+              <PanelLeftClose className="size-4" />
+            )}
+          </Button>
         </div>
-        <div className="mt-4 px-1">
-          <CompanySwitcher companies={companies} />
+
+        {!collapsed && (
+          <div className="mt-4 px-1">
+            <CompanySwitcher companies={companies} />
+          </div>
+        )}
+
+        <div className="mt-4 min-h-0 flex-1 overflow-y-auto">
+          <NavLinks role={role} collapsed={collapsed} />
         </div>
-        <div className="mt-4 flex-1">
-          <NavLinks role={role} />
-        </div>
-        <div className="border-t pt-3">
-          <UserMenu name={user.name} email={user.email} />
+
+        <div className="mt-2 border-t pt-3">
+          <UserMenu name={user.name} email={user.email} collapsed={collapsed} />
         </div>
       </aside>
 
       {/* Mobile top bar */}
-      <div className="flex flex-col">
+      <div className="flex min-w-0 flex-col">
         <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur lg:hidden">
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
@@ -182,7 +251,7 @@ export function AppShell({
                 <Menu className="size-5" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-72 p-0">
+            <SheetContent side="left" className="flex w-72 flex-col p-0">
               <SheetHeader className="border-b">
                 <SheetTitle asChild>
                   <div>
@@ -196,7 +265,7 @@ export function AppShell({
                   onNavigate={() => setOpen(false)}
                 />
               </div>
-              <div className="mt-3 flex-1 px-3">
+              <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-3">
                 <NavLinks role={role} onNavigate={() => setOpen(false)} />
               </div>
               <div className="border-t p-3">
