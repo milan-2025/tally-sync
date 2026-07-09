@@ -21,6 +21,7 @@ import {
   Shield,
   PanelLeft,
   PanelLeftClose,
+  ReceiptText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { can, type Capability } from "@/lib/permissions";
@@ -51,6 +52,7 @@ const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }
   { href: "/vouchers", label: "Vouchers", icon: FilePlus2, cap: "post" },
   { href: "/purchase", label: "Purchase", icon: ShoppingCart, cap: "post" },
   { href: "/sales", label: "Sales", icon: Tag, cap: "post" },
+  { href: "/expenses", label: "Expenses", icon: ReceiptText, cap: "post" },
   { href: "/masters", label: "Masters", icon: Users, cap: "post" },
   { href: "/ledgers", label: "Ledgers", icon: BookOpen, cap: "view" },
   { href: "/outstandings", label: "Outstandings", icon: Wallet, cap: "view" },
