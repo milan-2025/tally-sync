@@ -1,0 +1,26 @@
+import { redirect } from "next/navigation";
+import { getSessionTenant } from "@/lib/tenant";
+import { getActiveCompany } from "@/lib/repo/companies";
+import { voucherReport } from "@/lib/repo/statements";
+import { ReportShell } from "@/components/reports/report-shell";
+import { VoucherReportTable } from "@/components/reports/voucher-report-table";
+
+export const dynamic = "force-dynamic";
+
+export default async function SalesReportPage() {
+  const tenant = await getSessionTenant();
+  if (!tenant) redirect("/login");
+  const active = await getActiveCompany(tenant.orgId);
+  const d = active
+    ? await voucherReport(tenant.orgId, active.companyGuid, ["Sales"])
+    : { rows: [], total: 0 };
+
+  return (
+    <ReportShell
+      title="Sales Report"
+      subtitle={active ? `${active.companyName} · latest 500` : "No active company"}
+    >
+      <VoucherReportTable rows={d.rows} total={d.total} emptyLabel="No sales yet." />
+    </ReportShell>
+  );
+}
