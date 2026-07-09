@@ -60,6 +60,7 @@ const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }
   { href: "/outstandings", label: "Outstandings", icon: Wallet, cap: "view" },
   { href: "/reports", label: "Reports", icon: BarChart3, cap: "view" },
   { href: "/import", label: "Import Data", icon: Database, cap: "post" },
+  { href: "/backup", label: "Backup", icon: Database, cap: "manage" },
   { href: "/connectors", label: "Connectors", icon: PlugZap, cap: "manage" },
   { href: "/audit", label: "Audit log", icon: ScrollText, cap: "manage" },
   { href: "/team", label: "Team", icon: Shield, cap: "admin" },
