@@ -411,3 +411,81 @@ export async function gstReport(
     netPayable: totalOutput - totalInput,
   };
 }
+
+// --- Daily Report (Phase C) ---
+export interface DailyReportSummary {
+  cashBalance: number;
+  bankBalance: number;
+  pendingCollections: number;
+  pendingPayments: number;
+  todaySales: number;
+  todayPurchases: number;
+  todayExpenses: number;
+  todayProfit: number;
+}
+
+export async function dailyReport(
+  tenantId: string,
+  companyGuid: string,
+  targetDate?: Date
+): Promise<DailyReportSummary> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  // Default to today if no date provided
+  const dateObj = targetDate || new Date();
+  const dateStr = dateObj.toISOString().slice(0, 10);
+  const start = new Date(`${dateStr}T00:00:00.000Z`);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+
+  const [classifier, ledgers, dayVouchers] = await Promise.all([
+    loadGroupClassifier(tenantId, companyGuid),
+    Ledger.find({ orgId, companyGuid }).select("name parent closingBalance").lean(),
+    Voucher.find({ orgId, companyGuid, date: { $gte: start, $lt: end } })
+      .select("voucherType amount entries")
+      .lean(),
+  ]);
+
+  let cashBalance = 0;
+  let bankBalance = 0;
+  let pendingCollections = 0;
+  let pendingPayments = 0;
+  const expenseLedgers = new Set<string>();
+
+  for (const l of ledgers) {
+    const nature = classifier.natureOf(l.parent);
+    const cb = l.closingBalance;
+    if (nature === "cash") cashBalance += cb;
+    else if (nature === "bank") bankBalance += cb;
+    else if (nature === "receivable" && cb !== 0) pendingCollections += cb;
+    else if (nature === "payable" && cb !== 0) pendingPayments += Math.abs(cb);
+    else if (nature === "expense") expenseLedgers.add(l.name.trim().toLowerCase());
+  }
+
+  let todaySales = 0;
+  let todayPurchases = 0;
+  let todayExpenses = 0;
+
+  for (const v of dayVouchers) {
+    if (v.voucherType === "Sales") todaySales += v.amount;
+    else if (v.voucherType === "Purchase") todayPurchases += v.amount;
+    for (const e of v.entries ?? []) {
+      if (e.amount > 0 && expenseLedgers.has(e.ledgerName.trim().toLowerCase())) {
+        todayExpenses += e.amount;
+      }
+    }
+  }
+
+  const todayProfit = todaySales - todayPurchases - todayExpenses;
+
+  return {
+    cashBalance,
+    bankBalance,
+    pendingCollections,
+    pendingPayments,
+    todaySales,
+    todayPurchases,
+    todayExpenses,
+    todayProfit,
+  };
+}
