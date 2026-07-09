@@ -19,6 +19,10 @@ const REPORTS = [
   { href: "/reports/purchase", label: "Purchase Report", desc: "Purchase bills with totals", icon: ShoppingCart },
   { href: "/reports/expenses", label: "Expense Report", desc: "Spend by expense head", icon: ReceiptText },
   { href: "/reports/outstandings", label: "Outstanding Report", desc: "Customer & vendor balances", icon: Wallet },
+  { href: "/reports/cash-book", label: "Cash Book", desc: "Chronological cash transactions", icon: Wallet },
+  { href: "/reports/bank-book", label: "Bank Book", desc: "Chronological bank transactions", icon: Landmark },
+  { href: "/reports/ledger-statement", label: "Ledger Statement", desc: "Drill-down statement by ledger", icon: ReceiptText },
+  { href: "/reports/gst", label: "GST Report", desc: "Input vs Output tax summary", icon: Scale },
 ];
 
 export default function ReportsIndexPage() {

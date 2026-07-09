@@ -165,3 +165,249 @@ export async function voucherReport(
   }));
   return { rows, total: rows.reduce((s, r) => s + r.amount, 0) };
 }
+
+// ---------------------------------------------------------------------------
+// Phase A: Chronological Books & Statements
+// ---------------------------------------------------------------------------
+
+export interface BookRow {
+  date: string;
+  voucherNumber: string;
+  voucherType: string;
+  particulars: string;
+  dr: number;
+  cr: number;
+  balance: number;
+}
+
+function getParticulars(
+  voucherEntries: { ledgerName: string }[],
+  targetLedgerNames: Set<string>
+): string {
+  const others = voucherEntries.filter((e) => !targetLedgerNames.has(e.ledgerName));
+  if (others.length === 0) return "As per Details";
+  if (others.length === 1) return others[0].ledgerName;
+  return "Multiple Ledgers";
+}
+
+function computeRunningBalance(
+  openingBalance: number,
+  entries: {
+    date: Date;
+    voucherNumber: string;
+    voucherType: string;
+    particulars: string;
+    amount: number;
+  }[]
+): BookRow[] {
+  let currentBalance = openingBalance;
+  return entries.map((e) => {
+    currentBalance += e.amount;
+    return {
+      date: e.date.toISOString(),
+      voucherNumber: e.voucherNumber,
+      voucherType: e.voucherType,
+      particulars: e.particulars,
+      dr: e.amount > 0 ? e.amount : 0,
+      cr: e.amount < 0 ? -e.amount : 0,
+      balance: currentBalance,
+    };
+  });
+}
+
+// --- Cash Book ---
+export async function cashBook(tenantId: string, companyGuid: string) {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const classifier = await loadGroupClassifier(tenantId, companyGuid);
+  const ledgers = await Ledger.find({ orgId, companyGuid }).lean();
+  const cashLedgers = ledgers.filter((l) => classifier.natureOf(l.parent) === "cash");
+  const cashLedgerNames = new Set(cashLedgers.map((l) => l.name));
+
+  const openingBalance = cashLedgers.reduce((sum, l) => sum + l.openingBalance, 0);
+
+  const vouchers = await Voucher.find({
+    orgId,
+    companyGuid,
+    "entries.ledgerName": { $in: Array.from(cashLedgerNames) },
+  })
+    .sort({ date: 1 })
+    .lean();
+
+  const rowsRaw = vouchers.map((v) => {
+    const amount = v.entries
+      .filter((e) => cashLedgerNames.has(e.ledgerName))
+      .reduce((s, e) => s + e.amount, 0);
+    return {
+      date: v.date,
+      voucherNumber: v.voucherNumber,
+      voucherType: v.voucherType,
+      particulars: getParticulars(v.entries, cashLedgerNames),
+      amount,
+    };
+  });
+
+  const rows = computeRunningBalance(openingBalance, rowsRaw);
+  return {
+    openingBalance,
+    rows,
+    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : openingBalance,
+  };
+}
+
+// --- Bank Book ---
+export async function bankBook(
+  tenantId: string,
+  companyGuid: string,
+  filterLedger?: string
+) {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const classifier = await loadGroupClassifier(tenantId, companyGuid);
+  const ledgers = await Ledger.find({ orgId, companyGuid }).lean();
+  let bankLedgers = ledgers.filter((l) => classifier.natureOf(l.parent) === "bank");
+
+  if (filterLedger) {
+    bankLedgers = bankLedgers.filter((l) => l.name === filterLedger);
+  }
+
+  const bankLedgerNames = new Set(bankLedgers.map((l) => l.name));
+  const openingBalance = bankLedgers.reduce((sum, l) => sum + l.openingBalance, 0);
+
+  const vouchers = await Voucher.find({
+    orgId,
+    companyGuid,
+    "entries.ledgerName": { $in: Array.from(bankLedgerNames) },
+  })
+    .sort({ date: 1 })
+    .lean();
+
+  const rowsRaw = vouchers.map((v) => {
+    const amount = v.entries
+      .filter((e) => bankLedgerNames.has(e.ledgerName))
+      .reduce((s, e) => s + e.amount, 0);
+    return {
+      date: v.date,
+      voucherNumber: v.voucherNumber,
+      voucherType: v.voucherType,
+      particulars: getParticulars(v.entries, bankLedgerNames),
+      amount,
+    };
+  });
+
+  const rows = computeRunningBalance(openingBalance, rowsRaw);
+  return {
+    openingBalance,
+    rows,
+    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : openingBalance,
+  };
+}
+
+// --- Ledger Statement ---
+export async function ledgerStatement(
+  tenantId: string,
+  companyGuid: string,
+  ledgerName: string
+) {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const ledger = await Ledger.findOne({ orgId, companyGuid, name: ledgerName }).lean();
+  if (!ledger) return { openingBalance: 0, rows: [], closingBalance: 0 };
+
+  const targetNames = new Set([ledger.name]);
+
+  const vouchers = await Voucher.find({
+    orgId,
+    companyGuid,
+    "entries.ledgerName": ledgerName,
+  })
+    .sort({ date: 1 })
+    .lean();
+
+  const rowsRaw = vouchers.map((v) => {
+    const amount = v.entries
+      .filter((e) => e.ledgerName === ledgerName)
+      .reduce((s, e) => s + e.amount, 0);
+    return {
+      date: v.date,
+      voucherNumber: v.voucherNumber,
+      voucherType: v.voucherType,
+      particulars: getParticulars(v.entries, targetNames),
+      amount,
+    };
+  });
+
+  const rows = computeRunningBalance(ledger.openingBalance, rowsRaw);
+  return {
+    openingBalance: ledger.openingBalance,
+    rows,
+    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : ledger.openingBalance,
+  };
+}
+
+// --- GST Report ---
+export interface GstReportSummary {
+  ledgers: { name: string; outputTax: number; inputTax: number; netAmount: number }[];
+  totalOutput: number;
+  totalInput: number;
+  netPayable: number;
+}
+
+export async function gstReport(
+  tenantId: string,
+  companyGuid: string,
+  taxGroupName: string = "Duties & Taxes"
+): Promise<GstReportSummary> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const taxLedgers = await Ledger.find({ orgId, companyGuid, parent: taxGroupName }).lean();
+  const taxLedgerNames = new Set(taxLedgers.map((l) => l.name));
+
+  const vouchers = await Voucher.find({
+    orgId,
+    companyGuid,
+    "entries.ledgerName": { $in: Array.from(taxLedgerNames) },
+  }).lean();
+
+  const ledgerSummary = new Map<string, { outputTax: number; inputTax: number }>();
+  for (const name of taxLedgerNames) {
+    ledgerSummary.set(name, { outputTax: 0, inputTax: 0 });
+  }
+
+  for (const v of vouchers) {
+    for (const e of v.entries) {
+      if (taxLedgerNames.has(e.ledgerName)) {
+        const s = ledgerSummary.get(e.ledgerName)!;
+        // Our convention: Dr is positive, Cr is negative.
+        // Output tax (Sales) is a credit (negative amount).
+        // Input tax (Purchase) is a debit (positive amount).
+        if (e.amount < 0) s.outputTax += Math.abs(e.amount);
+        else s.inputTax += e.amount;
+      }
+    }
+  }
+
+  const resultLedgers = Array.from(ledgerSummary.entries())
+    .map(([name, s]) => ({
+      name,
+      outputTax: s.outputTax,
+      inputTax: s.inputTax,
+      netAmount: s.outputTax - s.inputTax,
+    }))
+    .filter((l) => l.outputTax !== 0 || l.inputTax !== 0)
+    .sort((a, b) => b.netAmount - a.netAmount);
+
+  const totalOutput = resultLedgers.reduce((sum, l) => sum + l.outputTax, 0);
+  const totalInput = resultLedgers.reduce((sum, l) => sum + l.inputTax, 0);
+
+  return {
+    ledgers: resultLedgers,
+    totalOutput,
+    totalInput,
+    netPayable: totalOutput - totalInput,
+  };
+}
