@@ -23,6 +23,7 @@ import {
   PanelLeftClose,
   ReceiptText,
   BarChart3,
+  Database,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { can, type Capability } from "@/lib/permissions";
@@ -58,6 +59,7 @@ const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }
   { href: "/ledgers", label: "Ledgers", icon: BookOpen, cap: "view" },
   { href: "/outstandings", label: "Outstandings", icon: Wallet, cap: "view" },
   { href: "/reports", label: "Reports", icon: BarChart3, cap: "view" },
+  { href: "/import", label: "Import Data", icon: Database, cap: "post" },
   { href: "/connectors", label: "Connectors", icon: PlugZap, cap: "manage" },
   { href: "/audit", label: "Audit log", icon: ScrollText, cap: "manage" },
   { href: "/team", label: "Team", icon: Shield, cap: "admin" },
