@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export default async function LedgerStatementPage({
   searchParams,
 }: {
-  searchParams: { ledger?: string };
+  searchParams: Promise<{ ledger?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -38,7 +38,8 @@ export default async function LedgerStatementPage({
   
   const options = allLedgers.map(l => ({ value: l.name, label: l.name }));
 
-  const filterLedger = searchParams.ledger;
+  const resolvedSearchParams = await searchParams;
+  const filterLedger = resolvedSearchParams.ledger;
   const { openingBalance, rows, closingBalance } = filterLedger 
     ? await ledgerStatement(tenant.orgId, active.companyGuid, filterLedger)
     : { openingBalance: 0, rows: [], closingBalance: 0 };

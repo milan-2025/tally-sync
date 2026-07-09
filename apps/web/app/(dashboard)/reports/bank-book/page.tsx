@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function BankBookPage({
   searchParams,
 }: {
-  searchParams: { bank?: string };
+  searchParams: Promise<{ bank?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -38,7 +38,8 @@ export default async function BankBookPage({
   
   const options = bankLedgers.map(l => ({ value: l.name, label: l.name }));
 
-  const filterLedger = searchParams.bank;
+  const resolvedSearchParams = await searchParams;
+  const filterLedger = resolvedSearchParams.bank;
   const { openingBalance, rows, closingBalance } = await bankBook(
     tenant.orgId,
     active.companyGuid,

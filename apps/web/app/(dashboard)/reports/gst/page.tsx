@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 export default async function GstReportPage({
   searchParams,
 }: {
-  searchParams: { group?: string };
+  searchParams: Promise<{ group?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -44,7 +44,8 @@ export default async function GstReportPage({
   const hasDuties = options.some(o => o.value.toLowerCase() === "duties & taxes");
   const defaultGroup = hasDuties ? "Duties & Taxes" : "";
   
-  const taxGroup = searchParams.group || defaultGroup;
+  const resolvedSearchParams = await searchParams;
+  const taxGroup = resolvedSearchParams.group || defaultGroup;
   
   const summary = taxGroup 
     ? await gstReport(tenant.orgId, active.companyGuid, taxGroup)
