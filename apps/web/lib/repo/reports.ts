@@ -23,24 +23,30 @@ function oid(tenantId: string) {
 export interface ListLedgersOptions {
   search?: string;
   limit?: number;
+  skip?: number;
 }
 
 export async function listLedgers(
   tenantId: string,
   companyGuid: string,
   opts: ListLedgersOptions = {}
-): Promise<LedgerView[]> {
+): Promise<{ data: LedgerView[]; total: number }> {
   await connectToDatabase();
   const filter: Record<string, unknown> = { orgId: oid(tenantId), companyGuid };
   if (opts.search && opts.search.trim()) {
     filter.name = { $regex: escapeRegex(opts.search.trim()), $options: "i" };
   }
-  const docs = await Ledger.find(filter)
-    .sort({ name: 1 })
-    .limit(opts.limit ?? 500)
-    .lean();
+  const [docs, total] = await Promise.all([
+    Ledger.find(filter)
+      .select("tallyGuid name parent closingBalance openingBalance updatedAt")
+      .sort({ name: 1 })
+      .skip(opts.skip ?? 0)
+      .limit(opts.limit ?? 500)
+      .lean(),
+    Ledger.countDocuments(filter),
+  ]);
 
-  return docs.map(toLedgerView);
+  return { data: docs.map(toLedgerView), total };
 }
 
 /** Names of ledgers of a given nature (e.g. payable = suppliers), sorted. */
@@ -80,34 +86,49 @@ export async function listVouchersForParty(
   tenantId: string,
   companyGuid: string,
   partyName: string,
-  limit = 100
+  limit = 100,
+  skip = 0
 ) {
   await connectToDatabase();
-  const docs = await Voucher.find({ orgId: oid(tenantId), companyGuid, partyName })
-    .sort({ date: -1 })
-    .limit(limit)
-    .lean();
-  return docs.map((d) => ({
-    tallyGuid: d.tallyGuid,
-    date: d.date.toISOString(),
-    voucherType: d.voucherType,
-    voucherNumber: d.voucherNumber,
-    partyName: d.partyName,
-    amount: d.amount,
-    narration: d.narration,
-  }));
+  const filter = { orgId: oid(tenantId), companyGuid, partyName };
+  const [docs, total] = await Promise.all([
+    Voucher.find(filter)
+      .select("tallyGuid date voucherType voucherNumber partyName amount narration")
+      .sort({ date: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Voucher.countDocuments(filter),
+  ]);
+
+  return {
+    data: docs.map((d) => ({
+      tallyGuid: d.tallyGuid,
+      date: d.date.toISOString(),
+      voucherType: d.voucherType,
+      voucherNumber: d.voucherNumber,
+      partyName: d.partyName,
+      amount: d.amount,
+      narration: d.narration,
+    })),
+    total,
+  };
 }
 
 export async function listOutstandings(
   tenantId: string,
   companyGuid: string,
-  kind: "receivable" | "payable"
-): Promise<OutstandingView[]> {
+  kind: "receivable" | "payable",
+  limit = 500,
+  skip = 0
+): Promise<{ data: OutstandingView[]; total: number; totalAmount: number }> {
   await connectToDatabase();
   const orgId = oid(tenantId);
   const [classifier, docs] = await Promise.all([
     loadGroupClassifier(tenantId, companyGuid),
-    Ledger.find({ orgId, companyGuid, closingBalance: { $ne: 0 } }).lean(),
+    Ledger.find({ orgId, companyGuid, closingBalance: { $ne: 0 } })
+      .select("tallyGuid name parent closingBalance updatedAt")
+      .lean(),
   ]);
 
   const rows = docs
@@ -120,27 +141,41 @@ export async function listOutstandings(
       updatedAt: d.updatedAt.toISOString(),
     }));
   rows.sort((a, b) => (kind === "receivable" ? b.amount - a.amount : a.amount - b.amount));
-  return rows;
+  
+  const totalAmount = rows.reduce((sum, r) => sum + r.amount, 0);
+
+  return {
+    data: rows.slice(skip, skip + limit),
+    total: rows.length,
+    totalAmount
+  };
 }
 
 export async function getOverview(
   tenantId: string,
-  companyGuid: string
+  companyGuid: string,
+  startDate?: Date,
+  endDate?: Date
 ): Promise<OverviewSummary> {
   await connectToDatabase();
   const orgId = oid(tenantId);
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const start = new Date(`${todayStr}T00:00:00.000Z`);
-  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  let start = startDate;
+  let end = endDate;
+  
+  if (!start || !end) {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    start = new Date(`${todayStr}T00:00:00.000Z`);
+    end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  }
 
-  const [classifier, ledgers, todayVouchers, ledgerCount, voucherCount, sync] =
+  const [classifier, ledgers, periodVouchers, ledgerCount, voucherCount, sync] =
     await Promise.all([
       loadGroupClassifier(tenantId, companyGuid),
       Ledger.find({ orgId, companyGuid })
         .select("tallyGuid name parent closingBalance updatedAt")
         .lean(),
-      Voucher.find({ orgId, companyGuid, date: { $gte: start, $lt: end } })
+      Voucher.find({ orgId, companyGuid, date: { $gte: start, $lte: end } })
         .select("voucherType amount entries")
         .lean(),
       Ledger.countDocuments({ orgId, companyGuid }),
@@ -198,17 +233,17 @@ export async function getOverview(
   receivables.sort((a, b) => b.amount - a.amount);
   payables.sort((a, b) => a.amount - b.amount);
 
-  // Today's activity. Sales/Purchases use the voucher total; expenses are the
+  // Period activity. Sales/Purchases use the voucher total; expenses are the
   // Dr amounts hitting expense-nature ledgers (true attribution via line items).
-  let todaySales = 0;
-  let todayPurchases = 0;
-  let todayExpenses = 0;
-  for (const v of todayVouchers) {
-    if (v.voucherType === "Sales") todaySales += v.amount;
-    else if (v.voucherType === "Purchase") todayPurchases += v.amount;
+  let periodSales = 0;
+  let periodPurchases = 0;
+  let periodExpenses = 0;
+  for (const v of periodVouchers) {
+    if (v.voucherType === "Sales") periodSales += v.amount;
+    else if (v.voucherType === "Purchase") periodPurchases += v.amount;
     for (const e of v.entries ?? []) {
       if (e.amount > 0 && expenseLedgers.has(e.ledgerName.trim().toLowerCase()))
-        todayExpenses += e.amount;
+        periodExpenses += e.amount;
     }
   }
 
@@ -221,9 +256,9 @@ export async function getOverview(
     cashAndBank: cash + bank,
     totalReceivables,
     totalPayables,
-    todaySales,
-    todayPurchases,
-    todayExpenses,
+    todaySales: periodSales,
+    todayPurchases: periodPurchases,
+    todayExpenses: periodExpenses,
     income,
     expense,
     profitLoss: income - expense,

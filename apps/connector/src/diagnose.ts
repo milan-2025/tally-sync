@@ -46,17 +46,22 @@ export async function runDiagnostics(cfg: Config): Promise<void> {
   console.log(`Ledgers — raw XML bytes: ${ledgersXml.length}, parsed: ${ledgers.length}`);
   console.log("  sample:", JSON.stringify(ledgers.slice(0, 3), null, 2));
 
-  // Vouchers (last N days)
+  // Vouchers
   const to = new Date();
-  const from = new Date();
-  from.setDate(from.getDate() - cfg.voucherLookbackDays);
+  const from = company.startingFrom ? new Date(
+    `${company.startingFrom.slice(0, 4)}-${company.startingFrom.slice(4, 6)}-${company.startingFrom.slice(6, 8)}T00:00:00Z`
+  ) : new Date("2000-01-01T00:00:00Z");
+  
+  if (isNaN(from.getTime())) from.setTime(new Date("2000-01-01T00:00:00Z").getTime());
+
   const fmt = (d: Date) =>
     `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(
       d.getDate()
     ).padStart(2, "0")}`;
-  const vouchersXml = await client.rawVouchers(company.name, fmt(from), fmt(to));
+    
+  const vouchersXml = await client.rawVouchers(company.name, fmt(from), fmt(to), 0);
   writeFileSync(join(dir, "diag-vouchers.xml"), vouchersXml, "utf8");
-  const vouchers = await client.listVouchers(company.name, fmt(from), fmt(to));
+  const vouchers = await client.listVouchers(company.name, fmt(from), fmt(to), 0);
   console.log(
     `Vouchers — raw XML bytes: ${vouchersXml.length}, parsed: ${vouchers.length}`
   );

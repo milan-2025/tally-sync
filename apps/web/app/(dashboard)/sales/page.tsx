@@ -17,14 +17,17 @@ export default async function SalesPage() {
   if (!can(tenant.role, "post")) redirect("/dashboard");
 
   const active = await getActiveCompany(tenant.orgId);
-  const [ledgers, customers, customerOutstanding, recent] = active
+  const [ledgersRes, customers, customerOutstandingRes, recent] = active
     ? await Promise.all([
         listLedgers(tenant.orgId, active.companyGuid),
         listPartyNames(tenant.orgId, active.companyGuid, "receivable"),
         listOutstandings(tenant.orgId, active.companyGuid, "receivable"),
         listRecentCommands(tenant.orgId, active.companyGuid, "voucher.create"),
       ])
-    : [[], [], [], []];
+    : [{ data: [], total: 0 }, [], { data: [], total: 0, totalAmount: 0 }, []];
+
+  const ledgers = ledgersRes.data;
+  const customerOutstanding = customerOutstandingRes.data;
 
   const recentSales = recent.filter((c) =>
     SALES_KINDS.includes((c.payload as WriteVoucherPayload).voucherKind)

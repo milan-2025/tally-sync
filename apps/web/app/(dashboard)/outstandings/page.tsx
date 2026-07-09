@@ -11,12 +11,15 @@ export default async function OutstandingsPage() {
   if (!tenant) redirect("/login");
 
   const active = await getActiveCompany(tenant.orgId);
-  const [receivables, payables] = active
+  const [receivablesRes, payablesRes] = active
     ? await Promise.all([
         listOutstandings(tenant.orgId, active.companyGuid, "receivable"),
         listOutstandings(tenant.orgId, active.companyGuid, "payable"),
       ])
-    : [[], []];
+    : [{ data: [], total: 0, totalAmount: 0 }, { data: [], total: 0, totalAmount: 0 }];
+
+  const receivables = receivablesRes.data;
+  const payables = payablesRes.data;
 
   return (
     <div className="space-y-6">

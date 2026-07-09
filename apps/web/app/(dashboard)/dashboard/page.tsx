@@ -29,14 +29,30 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
+import { DateRangeFilter } from "@/components/dashboard/date-range-filter";
+
 export const dynamic = "force-dynamic";
 
-export default async function OverviewPage() {
+export default async function OverviewPage(
+  props: {
+    searchParams?: Promise<{ from?: string; to?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
+  const fromStr = searchParams?.from;
+  const toStr = searchParams?.to;
+  
+  let startDate: Date | undefined;
+  let endDate: Date | undefined;
+  
+  if (fromStr) startDate = new Date(`${fromStr}T00:00:00.000Z`);
+  if (toStr) endDate = new Date(`${toStr}T23:59:59.999Z`);
+
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
 
   const active = await getActiveCompany(tenant.orgId);
-  const s = active ? await getOverview(tenant.orgId, active.companyGuid) : null;
+  const s = active ? await getOverview(tenant.orgId, active.companyGuid, startDate, endDate) : null;
   const hasData = !!s && (s.ledgerCount > 0 || s.voucherCount > 0);
 
   const chartData = s
@@ -56,17 +72,20 @@ export default async function OverviewPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
           <p className="text-sm text-muted-foreground">
             Key balances synced from TallyPrime.
           </p>
         </div>
-        <Badge variant="outline" className="gap-1.5">
-          <RefreshCw className="size-3" />
-          Last sync {formatRelativeTime(s?.lastSyncedAt ?? null)}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-3">
+          <DateRangeFilter />
+          <Badge variant="outline" className="gap-1.5 h-8">
+            <RefreshCw className="size-3" />
+            Last sync {formatRelativeTime(s?.lastSyncedAt ?? null)}
+          </Badge>
+        </div>
       </div>
 
       {!hasData ? (
@@ -107,22 +126,22 @@ export default async function OverviewPage() {
             />
           </div>
 
-          {/* Today's activity + profitability. */}
+          {/* Period activity + profitability. */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
-              label="Today's Sales"
+              label="Sales"
               value={formatCurrency(s.todaySales)}
               icon={ShoppingCart}
               tone="positive"
             />
             <StatCard
-              label="Today's Purchases"
+              label="Purchases"
               value={formatCurrency(s.todayPurchases)}
               icon={Package}
               tone="default"
             />
             <StatCard
-              label="Today's Expenses"
+              label="Expenses"
               value={formatCurrency(s.todayExpenses)}
               icon={Receipt}
               tone="default"

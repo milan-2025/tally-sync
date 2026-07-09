@@ -15,7 +15,6 @@ export interface Config {
   companyGuid: string | null; // null = auto-pick the first loaded company
   tallyUrl: string;
   syncCron: string;
-  voucherLookbackDays: number;
   mock: boolean;
 }
 
@@ -35,7 +34,6 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     companyGuid: process.env.COMPANY_GUID || null,
     tallyUrl: process.env.TALLY_URL || "http://localhost:9000",
     syncCron: process.env.SYNC_CRON || "*/2 * * * *",
-    voucherLookbackDays: Number(process.env.VOUCHER_LOOKBACK_DAYS || 90),
     mock,
   };
   return cfg;

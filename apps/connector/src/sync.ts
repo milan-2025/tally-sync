@@ -23,7 +23,8 @@ export interface TallySource {
   listVouchers(
     companyName: string,
     fromDate: string,
-    toDate: string
+    toDate: string,
+    alterId: number
   ): Promise<VoucherDTO[]>;
   importVoucher(
     companyName: string,
@@ -190,51 +191,89 @@ async function syncCompany(
     logger.warn({ company: company.name }, "Tally returned 0 ledgers for this company.");
   }
 
-  // --- Vouchers (delta by AlterID, bounded by a moving date window) ---
-  const to = new Date();
-  const from = new Date();
-  from.setDate(from.getDate() - cfg.voucherLookbackDays);
-  const allVouchers = await source.listVouchers(
-    company.name,
-    tallyDate(from),
-    tallyDate(to)
-  );
-  if (
-    cstate.voucherAlterId > 0 &&
-    allVouchers.length > 0 &&
-    maxAlterIdOf(allVouchers) < cstate.voucherAlterId
-  ) {
-    logger.warn(
-      {
-        company: company.name,
-        watermark: cstate.voucherAlterId,
-        maxSeen: maxAlterIdOf(allVouchers),
-      },
-      "Voucher watermark is ahead of all records; resetting for a full reload"
-    );
-    cstate.voucherAlterId = 0;
-  }
+  // --- Vouchers (delta by AlterID, chunked by date on first run) ---
+  let totalNewVouchers = 0;
   const firstVoucherSync = cstate.voucherAlterId === 0;
-  const newVouchers = firstVoucherSync
-    ? allVouchers
-    : allVouchers.filter((v) => v.alterId > cstate.voucherAlterId);
-  if (newVouchers.length > 0) {
-    const maxAlterId = Math.max(0, ...newVouchers.map((v) => v.alterId));
-    const res = await pushBatch(cfg, {
-      companyGuid: company.guid,
-      companyName: company.name,
-      entityType: "voucher",
-      records: newVouchers,
-      maxAlterId,
-    });
-    cstate.voucherAlterId = Math.max(cstate.voucherAlterId, maxAlterId);
-    logger.info({ company: company.name, pushed: newVouchers.length, ...res }, "Synced vouchers");
+
+  if (firstVoucherSync) {
+    // Initial sync: fetch in 1-year chunks starting from books beginning
+    let currentStart = company.startingFrom ? new Date(
+      `${company.startingFrom.slice(0, 4)}-${company.startingFrom.slice(4, 6)}-${company.startingFrom.slice(6, 8)}T00:00:00Z`
+    ) : new Date("2000-01-01T00:00:00Z");
+    
+    if (isNaN(currentStart.getTime())) currentStart = new Date("2000-01-01T00:00:00Z");
+
+    const end = new Date();
+    
+    while (currentStart <= end) {
+      const currentEnd = new Date(currentStart);
+      currentEnd.setFullYear(currentEnd.getFullYear() + 1);
+      
+      const allVouchers = await source.listVouchers(
+        company.name,
+        tallyDate(currentStart),
+        tallyDate(currentEnd > end ? end : currentEnd),
+        0
+      );
+
+      if (allVouchers.length > 0) {
+        const maxAlterId = Math.max(0, ...allVouchers.map((v) => v.alterId));
+        const res = await pushBatch(cfg, {
+          companyGuid: company.guid,
+          companyName: company.name,
+          entityType: "voucher",
+          records: allVouchers,
+          maxAlterId,
+        });
+        cstate.voucherAlterId = Math.max(cstate.voucherAlterId, maxAlterId);
+        logger.info({ company: company.name, pushed: allVouchers.length, ...res, chunkStart: tallyDate(currentStart) }, "Synced vouchers (chunk)");
+        totalNewVouchers += allVouchers.length;
+      }
+      
+      currentStart = currentEnd;
+      currentStart.setDate(currentStart.getDate() + 1); 
+    }
+  } else {
+    // Delta sync: fetch all time, but filtered natively by Tally using AlterId
+    const allVouchers = await source.listVouchers(
+      company.name,
+      "",
+      "",
+      cstate.voucherAlterId
+    );
+    
+    // Safety check against reset watermarks or Tally anomalies
+    if (allVouchers.length > 0 && maxAlterIdOf(allVouchers) < cstate.voucherAlterId) {
+      logger.warn(
+        { company: company.name, watermark: cstate.voucherAlterId, maxSeen: maxAlterIdOf(allVouchers) },
+        "Voucher watermark is ahead of all records; resetting for a full reload"
+      );
+      cstate.voucherAlterId = 0;
+    }
+    
+    const newVouchers = cstate.voucherAlterId === 0
+      ? allVouchers
+      : allVouchers.filter((v) => v.alterId > cstate.voucherAlterId);
+      
+    if (newVouchers.length > 0) {
+      const maxAlterId = Math.max(0, ...newVouchers.map((v) => v.alterId));
+      const res = await pushBatch(cfg, {
+        companyGuid: company.guid,
+        companyName: company.name,
+        entityType: "voucher",
+        records: newVouchers,
+        maxAlterId,
+      });
+      cstate.voucherAlterId = Math.max(cstate.voucherAlterId, maxAlterId);
+      logger.info({ company: company.name, pushed: newVouchers.length, ...res }, "Synced vouchers (delta)");
+      totalNewVouchers += newVouchers.length;
+    }
   }
 
   return {
     groups: newGroups.length,
     ledgers: newLedgers.length,
-    vouchers: newVouchers.length,
+    vouchers: totalNewVouchers,
   };
 }
 

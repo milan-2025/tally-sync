@@ -15,12 +15,14 @@ export default async function VouchersPage() {
 
   const companies = await listCompanies(tenant.orgId);
   const active = companies.find((c) => c.isActive) ?? companies[0] ?? null;
-  const [ledgers, recent] = active
+  const [ledgersRes, recent] = active
     ? await Promise.all([
         listLedgers(tenant.orgId, active.companyGuid),
         listRecentCommands(tenant.orgId, active.companyGuid, "voucher.create"),
       ])
-    : [[], []];
+    : [{ data: [], total: 0 }, []];
+
+  const ledgers = ledgersRes.data;
 
   return (
     <div className="space-y-6">

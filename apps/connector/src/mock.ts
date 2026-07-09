@@ -74,7 +74,12 @@ export class MockTallyClient {
     return { ok: true, created: 1, altered: 0 };
   }
 
-  async listVouchers(): Promise<VoucherDTO[]> {
+  async listVouchers(
+    _companyName: string,
+    _fromDate: string,
+    _toDate: string,
+    _alterId: number
+  ): Promise<VoucherDTO[]> {
     return [
       vch("Sales", "S/001", "Reliance Retail", 118000, "2024-06-02", 201),
       vch("Sales", "S/002", "Tata Steel Ltd", 76500, "2024-06-05", 202),

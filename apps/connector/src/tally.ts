@@ -113,10 +113,11 @@ export class TallyClient {
   async listVouchers(
     companyName: string,
     fromDate: string,
-    toDate: string
+    toDate: string,
+    alterId: number
   ): Promise<VoucherDTO[]> {
-    const xml = voucherCollectionRequest(companyName, fromDate, toDate);
-    const data = await this.post(xml);
+    const raw = await this.rawVouchers(companyName, fromDate, toDate, alterId);
+    const data = parser.parse(raw);
     return transformVouchers(extractRows(data, "VOUCHER"));
   }
 
@@ -229,8 +230,8 @@ export class TallyClient {
     );
   }
 
-  rawVouchers(companyName: string, fromDate: string, toDate: string): Promise<string> {
-    return this.rawPost(voucherCollectionRequest(companyName, fromDate, toDate));
+  rawVouchers(companyName: string, fromDate: string, toDate: string, alterId: number): Promise<string> {
+    return this.rawPost(voucherCollectionRequest(companyName, fromDate, toDate, alterId));
   }
 }
 
@@ -284,8 +285,16 @@ function collectionRequest(
 function voucherCollectionRequest(
   companyName: string,
   fromDate: string,
-  toDate: string
+  toDate: string,
+  alterId: number
 ): string {
+  const dates = alterId === 0
+    ? `<SVFROMDATE>${fromDate}</SVFROMDATE>\n        <SVTODATE>${toDate}</SVTODATE>`
+    : "";
+  
+  const filtersTag = alterId > 0 ? `<FILTERS>DeltaFilter</FILTERS>` : "";
+  const filterFormula = alterId > 0 ? `\n        <SYSTEM TYPE="Formulae" NAME="DeltaFilter">$AlterId &gt; ${alterId}</SYSTEM>` : "";
+
   return `<ENVELOPE>
   <HEADER>
     <VERSION>1</VERSION>
@@ -298,14 +307,14 @@ function voucherCollectionRequest(
       <STATICVARIABLES>
         <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
         <SVCURRENTCOMPANY>${escapeXml(companyName)}</SVCURRENTCOMPANY>
-        <SVFROMDATE>${fromDate}</SVFROMDATE>
-        <SVTODATE>${toDate}</SVTODATE>
+        ${dates}
       </STATICVARIABLES>
       <TDL><TDLMESSAGE>
         <COLLECTION NAME="TallySyncVouchers" ISMODIFY="No">
           <TYPE>Voucher</TYPE>
           <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, AllLedgerEntries, AllInventoryEntries</FETCH>
-        </COLLECTION>
+          ${filtersTag}
+        </COLLECTION>${filterFormula}
       </TDLMESSAGE></TDL>
     </DESC>
   </BODY>

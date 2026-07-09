@@ -87,8 +87,8 @@ async function main() {
     },
   ]);
 
-  const aLedgers = await listLedgers(a.orgId, "company-A");
-  const bLedgers = await listLedgers(b.orgId, "company-A");
+  const aLedgers = (await listLedgers(a.orgId, "company-A")).data;
+  const bLedgers = (await listLedgers(b.orgId, "company-A")).data;
   assert(
     aLedgers.some((l) => l.tallyGuid === "led-secret-a"),
     "org A can read its own ledger"

@@ -21,18 +21,26 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
+import { Pagination } from "@/components/pagination";
 
 export const dynamic = "force-dynamic";
 
 export default async function LedgerDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ guid: string }>;
+  searchParams: Promise<{ page?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
 
   const { guid } = await params;
+  const { page } = await searchParams;
+  const currentPage = Number(page) || 1;
+  const limit = 25;
+  const skip = (currentPage - 1) * limit;
+
   const active = await getActiveCompany(tenant.orgId);
   if (!active) notFound();
   const ledger = await getLedgerByGuid(
@@ -42,10 +50,12 @@ export default async function LedgerDetailPage({
   );
   if (!ledger) notFound();
 
-  const vouchers = await listVouchersForParty(
+  const { data: vouchers, total } = await listVouchersForParty(
     tenant.orgId,
     active.companyGuid,
-    ledger.name
+    ledger.name,
+    limit,
+    skip
   );
   const cr = ledger.closingBalance < 0;
 
@@ -106,34 +116,37 @@ export default async function LedgerDetailPage({
               className="m-6 border-0"
             />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>No.</TableHead>
-                  <TableHead className="text-right">Amount</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {vouchers.map((v) => (
-                  <TableRow key={v.tallyGuid}>
-                    <TableCell className="text-muted-foreground">
-                      {formatDate(v.date)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{v.voucherType || "—"}</Badge>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {v.voucherNumber || "—"}
-                    </TableCell>
-                    <TableCell className="text-right font-medium tabular-nums">
-                      {formatCurrency(v.amount)}
-                    </TableCell>
+            <div className="space-y-4">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>No.</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {vouchers.map((v) => (
+                    <TableRow key={v.tallyGuid}>
+                      <TableCell className="text-muted-foreground">
+                        {formatDate(v.date)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">{v.voucherType || "—"}</Badge>
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {v.voucherNumber || "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-medium tabular-nums">
+                        {formatCurrency(v.amount)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <Pagination total={total} pageSize={limit} />
+            </div>
           )}
         </CardContent>
       </Card>

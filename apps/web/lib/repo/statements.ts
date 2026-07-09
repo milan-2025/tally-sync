@@ -122,14 +122,26 @@ export async function balanceSheet(tenantId: string, companyGuid: string) {
 }
 
 // --- Expense report (expense heads with totals) ---
-export async function expenseReport(tenantId: string, companyGuid: string) {
+export async function expenseReport(
+  tenantId: string,
+  companyGuid: string,
+  limit = 25,
+  skip = 0
+) {
   await connectToDatabase();
   const leds = await classifiedLedgers(tenantId, companyGuid);
   const rows: AmountRow[] = leds
     .filter((l) => l.nature === "expense" && Math.round(l.cb * 100) !== 0)
     .map((l) => ({ name: l.name, parent: l.parent, amount: l.cb }))
     .sort((a, b) => b.amount - a.amount);
-  return { rows, total: rows.reduce((s, r) => s + r.amount, 0) };
+    
+  const totalAmount = rows.reduce((s, r) => s + r.amount, 0);
+  
+  return { 
+    rows: rows.slice(skip, skip + limit), 
+    total: rows.length, 
+    totalAmount 
+  };
 }
 
 // --- Sales / Purchase report (vouchers by type) ---
@@ -144,18 +156,29 @@ export interface VoucherReportRow {
 export async function voucherReport(
   tenantId: string,
   companyGuid: string,
-  types: string[]
+  types: string[],
+  limit = 25,
+  skip = 0
 ) {
   await connectToDatabase();
-  const docs = await Voucher.find({
+  const filter = {
     orgId: oid(tenantId),
     companyGuid,
     voucherType: { $in: types },
-  })
-    .select("date voucherType voucherNumber partyName amount")
-    .sort({ date: -1 })
-    .limit(500)
-    .lean();
+  };
+  const [docs, totalRecords, agg] = await Promise.all([
+    Voucher.find(filter)
+      .select("date voucherType voucherNumber partyName amount")
+      .sort({ date: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Voucher.countDocuments(filter),
+    Voucher.aggregate([
+      { $match: filter },
+      { $group: { _id: null, total: { $sum: "$amount" } } }
+    ])
+  ]);
   const rows: VoucherReportRow[] = docs.map((d) => ({
     date: d.date.toISOString(),
     voucherType: d.voucherType,
@@ -163,7 +186,8 @@ export async function voucherReport(
     partyName: d.partyName,
     amount: d.amount,
   }));
-  return { rows, total: rows.reduce((s, r) => s + r.amount, 0) };
+  const totalAmount = agg.length > 0 ? agg[0].total : 0;
+  return { rows, total: totalRecords, totalAmount };
 }
 
 // ---------------------------------------------------------------------------
@@ -216,12 +240,19 @@ function computeRunningBalance(
 }
 
 // --- Cash Book ---
-export async function cashBook(tenantId: string, companyGuid: string) {
+export async function cashBook(
+  tenantId: string,
+  companyGuid: string,
+  limit = 25,
+  skip = 0
+) {
   await connectToDatabase();
   const orgId = oid(tenantId);
 
   const classifier = await loadGroupClassifier(tenantId, companyGuid);
-  const ledgers = await Ledger.find({ orgId, companyGuid }).lean();
+  const ledgers = await Ledger.find({ orgId, companyGuid })
+    .select("name parent openingBalance closingBalance")
+    .lean();
   const cashLedgers = ledgers.filter((l) => classifier.natureOf(l.parent) === "cash");
   const cashLedgerNames = new Set(cashLedgers.map((l) => l.name));
 
@@ -232,6 +263,7 @@ export async function cashBook(tenantId: string, companyGuid: string) {
     companyGuid,
     "entries.ledgerName": { $in: Array.from(cashLedgerNames) },
   })
+    .select("date voucherNumber voucherType entries")
     .sort({ date: 1 })
     .lean();
 
@@ -251,7 +283,8 @@ export async function cashBook(tenantId: string, companyGuid: string) {
   const rows = computeRunningBalance(openingBalance, rowsRaw);
   return {
     openingBalance,
-    rows,
+    rows: rows.slice(skip, skip + limit),
+    total: rows.length,
     closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : openingBalance,
   };
 }
@@ -260,13 +293,17 @@ export async function cashBook(tenantId: string, companyGuid: string) {
 export async function bankBook(
   tenantId: string,
   companyGuid: string,
-  filterLedger?: string
+  filterLedger?: string,
+  limit = 25,
+  skip = 0
 ) {
   await connectToDatabase();
   const orgId = oid(tenantId);
 
   const classifier = await loadGroupClassifier(tenantId, companyGuid);
-  const ledgers = await Ledger.find({ orgId, companyGuid }).lean();
+  const ledgers = await Ledger.find({ orgId, companyGuid })
+    .select("name parent openingBalance closingBalance")
+    .lean();
   let bankLedgers = ledgers.filter((l) => classifier.natureOf(l.parent) === "bank");
 
   if (filterLedger) {
@@ -281,6 +318,7 @@ export async function bankBook(
     companyGuid,
     "entries.ledgerName": { $in: Array.from(bankLedgerNames) },
   })
+    .select("date voucherNumber voucherType entries")
     .sort({ date: 1 })
     .lean();
 
@@ -300,7 +338,8 @@ export async function bankBook(
   const rows = computeRunningBalance(openingBalance, rowsRaw);
   return {
     openingBalance,
-    rows,
+    rows: rows.slice(skip, skip + limit),
+    total: rows.length,
     closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : openingBalance,
   };
 }
@@ -309,13 +348,15 @@ export async function bankBook(
 export async function ledgerStatement(
   tenantId: string,
   companyGuid: string,
-  ledgerName: string
+  ledgerName: string,
+  limit = 25,
+  skip = 0
 ) {
   await connectToDatabase();
   const orgId = oid(tenantId);
 
   const ledger = await Ledger.findOne({ orgId, companyGuid, name: ledgerName }).lean();
-  if (!ledger) return { openingBalance: 0, rows: [], closingBalance: 0 };
+  if (!ledger) return { openingBalance: 0, rows: [], total: 0, closingBalance: 0 };
 
   const targetNames = new Set([ledger.name]);
 
@@ -324,6 +365,7 @@ export async function ledgerStatement(
     companyGuid,
     "entries.ledgerName": ledgerName,
   })
+    .select("date voucherNumber voucherType entries")
     .sort({ date: 1 })
     .lean();
 
@@ -343,7 +385,8 @@ export async function ledgerStatement(
   const rows = computeRunningBalance(ledger.openingBalance, rowsRaw);
   return {
     openingBalance: ledger.openingBalance,
-    rows,
+    rows: rows.slice(skip, skip + limit),
+    total: rows.length,
     closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : ledger.openingBalance,
   };
 }
@@ -364,14 +407,18 @@ export async function gstReport(
   await connectToDatabase();
   const orgId = oid(tenantId);
 
-  const taxLedgers = await Ledger.find({ orgId, companyGuid, parent: taxGroupName }).lean();
+  const taxLedgers = await Ledger.find({ orgId, companyGuid, parent: taxGroupName })
+    .select("name parent")
+    .lean();
   const taxLedgerNames = new Set(taxLedgers.map((l) => l.name));
 
   const vouchers = await Voucher.find({
     orgId,
     companyGuid,
     "entries.ledgerName": { $in: Array.from(taxLedgerNames) },
-  }).lean();
+  })
+    .select("entries")
+    .lean();
 
   const ledgerSummary = new Map<string, { outputTax: number; inputTax: number }>();
   for (const name of taxLedgerNames) {
@@ -532,7 +579,9 @@ export async function gstr1Report(
     voucherType: { $in: ["Sales", "Credit Note", "Debit Note"] },
     date: { $gte: start, $lte: end },
     "taxBreakups.0": { $exists: true }
-  }).lean();
+  })
+    .select("voucherType date voucherNumber partyName amount taxBreakups")
+    .lean();
 
   // Get ledgers to find GSTIN and State
   const partyNames = new Set(vouchers.map(v => v.partyName));
@@ -540,7 +589,9 @@ export async function gstr1Report(
     orgId,
     companyGuid,
     name: { $in: Array.from(partyNames) }
-  }).lean();
+  })
+    .select("name gstin state")
+    .lean();
   
   const ledgerMap = new Map<string, { gstin?: string, state?: string }>();
   for (const l of ledgers) {
@@ -629,7 +680,9 @@ export async function gstr3bReport(
     companyGuid,
     voucherType: "Sales",
     date: { $gte: start, $lte: end }
-  }).lean();
+  })
+    .select("taxBreakups")
+    .lean();
 
   let outwardTaxable = 0, outwardIgst = 0, outwardCgst = 0, outwardSgst = 0;
   for (const v of sales) {
@@ -647,7 +700,9 @@ export async function gstr3bReport(
     companyGuid,
     voucherType: "Purchase",
     date: { $gte: start, $lte: end }
-  }).lean();
+  })
+    .select("taxBreakups")
+    .lean();
 
   let itcEligibleIgst = 0, itcEligibleCgst = 0, itcEligibleSgst = 0;
   for (const v of purchases) {
@@ -692,7 +747,9 @@ export async function tdsReport(
     companyGuid,
     date: { $gte: start, $lte: end },
     "tdsBreakups.0": { $exists: true }
-  }).lean();
+  })
+    .select("partyName tdsBreakups")
+    .lean();
 
   const partyNames = new Set<string>();
   vouchers.forEach(v => {
@@ -703,7 +760,9 @@ export async function tdsReport(
     orgId,
     companyGuid,
     name: { $in: Array.from(partyNames) }
-  }).lean();
+  })
+    .select("name pan")
+    .lean();
 
   const panMap = new Map<string, string>();
   for (const l of ledgers) {

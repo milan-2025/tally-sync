@@ -1,4 +1,4 @@
-import { formatCurrency } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 import {
   Card,
   CardHeader,
@@ -13,15 +13,17 @@ export function StatementPanel({
   total,
   totalLabel,
   extra,
+  className,
 }: {
   title: string;
   rows: AmountRow[];
   total: number;
   totalLabel: string;
   extra?: { label: string; amount: number };
+  className?: string;
 }) {
   return (
-    <Card className="h-fit">
+    <Card className={cn("h-fit", className)}>
       <CardHeader className="pb-2">
         <CardTitle className="text-base">{title}</CardTitle>
       </CardHeader>

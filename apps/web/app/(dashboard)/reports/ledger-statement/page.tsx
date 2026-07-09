@@ -8,13 +8,14 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { ReportShell } from "@/components/reports/report-shell";
 import { BookTable } from "@/components/reports/book-table";
 import { FilterSelect } from "@/components/reports/filter-select";
+import { Pagination } from "@/components/pagination";
 
 export const dynamic = "force-dynamic";
 
 export default async function LedgerStatementPage({
   searchParams,
 }: {
-  searchParams: Promise<{ ledger?: string }>;
+  searchParams: Promise<{ ledger?: string; page?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -40,9 +41,14 @@ export default async function LedgerStatementPage({
 
   const resolvedSearchParams = await searchParams;
   const filterLedger = resolvedSearchParams.ledger;
-  const { openingBalance, rows, closingBalance } = filterLedger 
-    ? await ledgerStatement(tenant.orgId, active.companyGuid, filterLedger)
-    : { openingBalance: 0, rows: [], closingBalance: 0 };
+  const { page } = resolvedSearchParams;
+  const currentPage = Number(page) || 1;
+  const limit = 25;
+  const skip = (currentPage - 1) * limit;
+
+  const { openingBalance, rows, total, closingBalance } = filterLedger 
+    ? await ledgerStatement(tenant.orgId, active.companyGuid, filterLedger, limit, skip)
+    : { openingBalance: 0, rows: [], total: 0, closingBalance: 0 };
 
   return (
     <ReportShell
@@ -61,12 +67,15 @@ export default async function LedgerStatementPage({
           Please select a ledger to view its statement.
         </div>
       ) : (
-        <BookTable
-          openingBalance={openingBalance}
-          closingBalance={closingBalance}
-          rows={rows}
-          emptyLabel={`No transactions found for ${filterLedger}.`}
-        />
+        <div className="space-y-4">
+          <BookTable
+            openingBalance={openingBalance}
+            closingBalance={closingBalance}
+            rows={rows}
+            emptyLabel={`No transactions found for ${filterLedger}.`}
+          />
+          <Pagination total={total} pageSize={limit} />
+        </div>
       )}
     </ReportShell>
   );

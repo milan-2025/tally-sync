@@ -15,12 +15,14 @@ export default async function ExpensesPage() {
   if (!can(tenant.role, "post")) redirect("/dashboard");
 
   const active = await getActiveCompany(tenant.orgId);
-  const [ledgers, recent] = active
+  const [ledgersRes, recent] = active
     ? await Promise.all([
         listLedgers(tenant.orgId, active.companyGuid),
         listRecentCommands(tenant.orgId, active.companyGuid, "voucher.create"),
       ])
-    : [[], []];
+    : [{ data: [], total: 0 }, []];
+
+  const ledgers = ledgersRes.data;
 
   // Expenses are Payment vouchers.
   const recentPayments = recent.filter(

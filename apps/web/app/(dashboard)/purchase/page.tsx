@@ -17,14 +17,17 @@ export default async function PurchasePage() {
   if (!can(tenant.role, "post")) redirect("/dashboard");
 
   const active = await getActiveCompany(tenant.orgId);
-  const [ledgers, suppliers, vendorOutstanding, recent] = active
+  const [ledgersRes, suppliers, vendorOutstandingRes, recent] = active
     ? await Promise.all([
         listLedgers(tenant.orgId, active.companyGuid),
         listPartyNames(tenant.orgId, active.companyGuid, "payable"),
         listOutstandings(tenant.orgId, active.companyGuid, "payable"),
         listRecentCommands(tenant.orgId, active.companyGuid, "voucher.create"),
       ])
-    : [[], [], [], []];
+    : [{ data: [], total: 0 }, [], { data: [], total: 0, totalAmount: 0 }, []];
+
+  const ledgers = ledgersRes.data;
+  const vendorOutstanding = vendorOutstandingRes.data;
 
   // Only show purchase-related vouchers in the recent list.
   const recentPurchases = recent.filter((c) =>

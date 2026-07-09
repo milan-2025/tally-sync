@@ -9,13 +9,14 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { ReportShell } from "@/components/reports/report-shell";
 import { BookTable } from "@/components/reports/book-table";
 import { FilterSelect } from "@/components/reports/filter-select";
+import { Pagination } from "@/components/pagination";
 
 export const dynamic = "force-dynamic";
 
 export default async function BankBookPage({
   searchParams,
 }: {
-  searchParams: Promise<{ bank?: string }>;
+  searchParams: Promise<{ bank?: string; page?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -40,10 +41,17 @@ export default async function BankBookPage({
 
   const resolvedSearchParams = await searchParams;
   const filterLedger = resolvedSearchParams.bank;
-  const { openingBalance, rows, closingBalance } = await bankBook(
+  const { page } = resolvedSearchParams;
+  const currentPage = Number(page) || 1;
+  const limit = 25;
+  const skip = (currentPage - 1) * limit;
+
+  const { openingBalance, rows, total, closingBalance } = await bankBook(
     tenant.orgId,
     active.companyGuid,
-    filterLedger
+    filterLedger,
+    limit,
+    skip
   );
 
   return (
@@ -58,12 +66,15 @@ export default async function BankBookPage({
           placeholder="All Bank Accounts"
         />
       </div>
-      <BookTable
-        openingBalance={openingBalance}
-        closingBalance={closingBalance}
-        rows={rows}
-        emptyLabel={filterLedger ? `No transactions found for ${filterLedger}.` : "No bank transactions found."}
-      />
+      <div className="space-y-4">
+        <BookTable
+          openingBalance={openingBalance}
+          closingBalance={closingBalance}
+          rows={rows}
+          emptyLabel={filterLedger ? `No transactions found for ${filterLedger}.` : "No bank transactions found."}
+        />
+        <Pagination total={total} pageSize={limit} />
+      </div>
     </ReportShell>
   );
 }
