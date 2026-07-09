@@ -5,6 +5,7 @@ import type {
   GroupDTO,
   LedgerDTO,
   VoucherDTO,
+  VoucherItemInput,
   WriteLedgerPayload,
   WriteVoucherPayload,
 } from "@tally-sync/shared";
@@ -167,8 +168,27 @@ export class TallyClient {
   }
 
   /** Create a voucher. Tally assigns the voucher number and GUID. */
-  importVoucher(companyName: string, payload: WriteVoucherPayload): Promise<ImportResult> {
-    return this.runImport(voucherImportRequest(companyName, payload));
+  async importVoucher(
+    companyName: string,
+    payload: WriteVoucherPayload
+  ): Promise<ImportResult> {
+    const result = await this.runImport(voucherImportRequest(companyName, payload));
+    // Item invoices need a licensed Tally with Item-Invoice mode enabled; when
+    // they're rejected with no useful message (Educational mode / feature off),
+    // surface a clear explanation instead of the generic "exceptions" text.
+    if (!result.ok && payload.items && payload.items.length > 0) {
+      const informative = /does not exist|invalid|mismatch|balance/i.test(
+        result.error ?? ""
+      );
+      if (!informative) {
+        result.error =
+          "Tally rejected this item invoice. This usually means Tally is in " +
+          "Educational mode, or Item-Invoice / inventory features aren't enabled " +
+          "for this voucher type. It works on a licensed TallyPrime with Item " +
+          "Invoice enabled (F11).";
+      }
+    }
+    return result;
   }
 
   /** Create a master (a ledger under a group: customer/supplier/bank/…). */
@@ -310,22 +330,64 @@ function tallyImportDate(iso: string): string {
   return iso.replace(/-/g, "");
 }
 
+function ledgerEntryXml(ledgerName: string, drCr: "dr" | "cr", amount: number): string {
+  const isDr = drCr === "dr";
+  const amt = Math.abs(amount);
+  return `<ALLLEDGERENTRIES.LIST>
+          <LEDGERNAME>${escapeXml(ledgerName)}</LEDGERNAME>
+          <ISDEEMEDPOSITIVE>${isDr ? "Yes" : "No"}</ISDEEMEDPOSITIVE>
+          <AMOUNT>${isDr ? -amt : amt}</AMOUNT>
+        </ALLLEDGERENTRIES.LIST>`;
+}
+
+/** An inventory line + its accounting allocation for an item invoice. */
+function inventoryEntryXml(
+  item: VoucherItemInput,
+  itemLedger: string,
+  unit: string,
+  isDebit: boolean
+): string {
+  const amt = Math.abs(item.amount);
+  const tallyAmt = isDebit ? -amt : amt; // Tally: debit negative
+  const dp = isDebit ? "Yes" : "No";
+  const u = escapeXml(unit);
+  return `<ALLINVENTORYENTRIES.LIST>
+          <STOCKITEMNAME>${escapeXml(item.stockItem)}</STOCKITEMNAME>
+          <ISDEEMEDPOSITIVE>${dp}</ISDEEMEDPOSITIVE>
+          <RATE>${item.rate}/${u}</RATE>
+          <AMOUNT>${tallyAmt}</AMOUNT>
+          <ACTUALQTY>${item.quantity} ${u}</ACTUALQTY>
+          <BILLEDQTY>${item.quantity} ${u}</BILLEDQTY>
+          <ACCOUNTINGALLOCATIONS.LIST>
+            <LEDGERNAME>${escapeXml(itemLedger)}</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>${dp}</ISDEEMEDPOSITIVE>
+            <AMOUNT>${tallyAmt}</AMOUNT>
+          </ACCOUNTINGALLOCATIONS.LIST>
+        </ALLINVENTORYENTRIES.LIST>`;
+}
+
 function voucherImportRequest(
   companyName: string,
   payload: WriteVoucherPayload
 ): string {
   const date = tallyImportDate(payload.date); // yyyy-mm-dd → YYYYMMDD
-  const lines = payload.lines
-    .map((l) => {
-      const isDr = l.drCr === "dr";
-      const amt = Math.abs(l.amount);
-      return `<ALLLEDGERENTRIES.LIST>
-          <LEDGERNAME>${escapeXml(l.ledgerName)}</LEDGERNAME>
-          <ISDEEMEDPOSITIVE>${isDr ? "Yes" : "No"}</ISDEEMEDPOSITIVE>
-          <AMOUNT>${isDr ? -amt : amt}</AMOUNT>
-        </ALLLEDGERENTRIES.LIST>`;
-    })
+  const itemInvoice = !!(payload.items?.length && payload.itemLedger);
+  // Item invoices need Invoice mode; plain accounting vouchers use voucher mode.
+  const objView = itemInvoice ? "Invoice Voucher View" : "Accounting Voucher View";
+
+  const ledgerLines = payload.lines
+    .map((l) => ledgerEntryXml(l.ledgerName, l.drCr, l.amount))
     .join("\n        ");
+
+  let inventoryLines = "";
+  if (itemInvoice) {
+    const isDebit = payload.voucherKind === "Purchase"; // Sales credits stock
+    const unit = payload.unit || "Pcs";
+    inventoryLines = payload
+      .items!.map((i) => inventoryEntryXml(i, payload.itemLedger!, unit, isDebit))
+      .join("\n        ");
+  }
+
   return `<ENVELOPE>
   <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
   <BODY><IMPORTDATA>
@@ -339,12 +401,13 @@ function voucherImportRequest(
     </REQUESTDESC>
     <REQUESTDATA>
       <TALLYMESSAGE xmlns:UDF="TallyUDF">
-        <VOUCHER VCHTYPE="${escapeXml(payload.voucherKind)}" ACTION="Create" OBJVIEW="Accounting Voucher View">
+        <VOUCHER VCHTYPE="${escapeXml(payload.voucherKind)}" ACTION="Create" OBJVIEW="${objView}">
           <DATE>${date}</DATE>
           <EFFECTIVEDATE>${date}</EFFECTIVEDATE>
           <VOUCHERTYPENAME>${escapeXml(payload.voucherKind)}</VOUCHERTYPENAME>
           <NARRATION>${escapeXml(payload.narration ?? "")}</NARRATION>
-          ${lines}
+          ${ledgerLines}
+          ${inventoryLines}
         </VOUCHER>
       </TALLYMESSAGE>
     </REQUESTDATA>

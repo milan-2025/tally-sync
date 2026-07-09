@@ -8,6 +8,7 @@ import type { CommandView } from "@/lib/repo/commands";
 import { cn, formatRelativeTime, formatCurrency } from "@/lib/utils";
 import { GstSection } from "@/components/gst-section";
 import { DEFAULT_GST, gstTaxLines } from "@/lib/gst";
+import { ItemLines, EMPTY_ITEM, rowAmount, type ItemRow } from "@/components/item-lines";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -51,6 +52,10 @@ export function SalesForm({
   const [date, setDate] = useState(today());
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState<Line[]>([{ ledger: "", amount: "" }]);
+  const [entryMode, setEntryMode] = useState<"amount" | "item">("amount");
+  const [items, setItems] = useState<ItemRow[]>([{ ...EMPTY_ITEM }]);
+  const [itemLedger, setItemLedger] = useState("");
+  const [itemUnit, setItemUnit] = useState("Pcs");
   const [gst, setGst] = useState(DEFAULT_GST);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,12 +64,19 @@ export function SalesForm({
     const n = Number(s);
     return Number.isFinite(n) ? n : 0;
   };
-  const taxable = lines.reduce((s, l) => s + num(l.amount), 0);
+  const useItems = entryMode === "item" && mode === "invoice";
+  const taxable = useItems
+    ? items.reduce((s, r) => s + rowAmount(r), 0)
+    : lines.reduce((s, l) => s + num(l.amount), 0);
   const taxLines = gstTaxLines(taxable, gst);
   const gstAmount = taxLines.reduce((s, t) => s + t.amount, 0);
   const total = taxable + gstAmount;
   const complete =
-    !!customer.trim() && lines.every((l) => l.ledger.trim() && num(l.amount) > 0);
+    !!customer.trim() &&
+    (useItems
+      ? items.every((r) => r.stockItem.trim() && rowAmount(r) > 0) &&
+        !!itemLedger.trim()
+      : lines.every((l) => l.ledger.trim() && num(l.amount) > 0));
   const canSubmit = !!companyGuid && complete && total > 0 && !busy;
 
   function setLine(i: number, patch: Partial<Line>) {
@@ -85,29 +97,45 @@ export function SalesForm({
     // Sales: lines + GST are credited, customer debited with the grand total.
     // Return (Credit Note): reversed.
     const lineDrCr = (isReturn ? "dr" : "cr") as "dr" | "cr";
-    const payload: WriteVoucherPayload = {
-      // Sales invoice = Sales voucher; Sales return = Credit Note.
-      voucherKind: isReturn ? "Credit Note" : "Sales",
-      date,
-      narration: narration.trim() || undefined,
-      lines: [
-        ...lines.map((l) => ({
-          ledgerName: l.ledger.trim(),
-          drCr: lineDrCr,
-          amount: num(l.amount),
-        })),
-        ...taxLines.map((t) => ({
-          ledgerName: t.ledgerName,
-          drCr: lineDrCr,
-          amount: t.amount,
-        })),
-        {
-          ledgerName: customer.trim(),
-          drCr: (isReturn ? "cr" : "dr") as "dr" | "cr",
-          amount: total,
-        },
-      ],
+    const taxEntries = taxLines.map((t) => ({
+      ledgerName: t.ledgerName,
+      drCr: lineDrCr,
+      amount: t.amount,
+    }));
+    const party = {
+      ledgerName: customer.trim(),
+      drCr: (isReturn ? "cr" : "dr") as "dr" | "cr",
+      amount: total,
     };
+    const payload: WriteVoucherPayload = useItems
+      ? {
+          voucherKind: "Sales",
+          date,
+          narration: narration.trim() || undefined,
+          lines: [party, ...taxEntries],
+          items: items.map((r) => ({
+            stockItem: r.stockItem.trim(),
+            quantity: num(r.qty),
+            rate: num(r.rate),
+            amount: rowAmount(r),
+          })),
+          itemLedger: itemLedger.trim(),
+          unit: itemUnit.trim() || "Pcs",
+        }
+      : {
+          voucherKind: isReturn ? "Credit Note" : "Sales",
+          date,
+          narration: narration.trim() || undefined,
+          lines: [
+            ...lines.map((l) => ({
+              ledgerName: l.ledger.trim(),
+              drCr: lineDrCr,
+              amount: num(l.amount),
+            })),
+            ...taxEntries,
+            party,
+          ],
+        };
     const res = await fetch("/api/commands/vouchers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -118,6 +146,8 @@ export function SalesForm({
       setCustomer("");
       setNarration("");
       setLines([{ ledger: "", amount: "" }]);
+      setItems([{ ...EMPTY_ITEM }]);
+      setItemLedger("");
       router.refresh();
     } else {
       const data = await res.json().catch(() => ({}));
@@ -187,45 +217,77 @@ export function SalesForm({
             </div>
           </div>
 
-          <div className="space-y-2">
-            <div className="grid grid-cols-[1fr_8rem_2rem] items-center gap-2 text-xs font-medium text-muted-foreground">
-              <span>Sales / income / tax ledger</span>
-              <span className="text-right">Amount</span>
-              <span />
-            </div>
-            {lines.map((l, i) => (
-              <div key={i} className="grid grid-cols-[1fr_8rem_2rem] items-center gap-2">
-                <input
-                  className={inputCls}
-                  list="sales-ledger-options"
-                  placeholder="e.g. Sales Account"
-                  value={l.ledger}
-                  onChange={(e) => setLine(i, { ledger: e.target.value })}
-                />
-                <input
-                  className={cn(inputCls, "text-right tabular-nums")}
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={l.amount}
-                  onChange={(e) => setLine(i, { amount: e.target.value })}
-                />
+          {mode === "invoice" && (
+            <div className="inline-flex rounded-lg border p-0.5 text-xs">
+              {(["amount", "item"] as const).map((em) => (
                 <button
-                  type="button"
-                  onClick={() => removeLine(i)}
-                  disabled={lines.length <= 1}
-                  className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent disabled:opacity-30"
-                  aria-label="Remove line"
+                  key={em}
+                  onClick={() => setEntryMode(em)}
+                  className={cn(
+                    "rounded-md px-3 py-1 font-medium transition-colors",
+                    entryMode === em
+                      ? "bg-secondary text-secondary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
                 >
-                  <Trash2 className="size-4" />
+                  {em === "amount" ? "By amount" : "By item"}
                 </button>
+              ))}
+            </div>
+          )}
+
+          {useItems ? (
+            <ItemLines
+              items={items}
+              setItems={setItems}
+              ledger={itemLedger}
+              setLedger={setItemLedger}
+              unit={itemUnit}
+              setUnit={setItemUnit}
+              ledgerNames={ledgerNames}
+              ledgerLabel="Sales ledger"
+            />
+          ) : (
+            <div className="space-y-2">
+              <div className="grid grid-cols-[1fr_8rem_2rem] items-center gap-2 text-xs font-medium text-muted-foreground">
+                <span>Sales / income / tax ledger</span>
+                <span className="text-right">Amount</span>
+                <span />
               </div>
-            ))}
-            <Button variant="ghost" size="sm" onClick={addLine} className="mt-1">
-              <Plus className="size-4" /> Add line
-            </Button>
-          </div>
+              {lines.map((l, i) => (
+                <div key={i} className="grid grid-cols-[1fr_8rem_2rem] items-center gap-2">
+                  <input
+                    className={inputCls}
+                    list="sales-ledger-options"
+                    placeholder="e.g. Sales Account"
+                    value={l.ledger}
+                    onChange={(e) => setLine(i, { ledger: e.target.value })}
+                  />
+                  <input
+                    className={cn(inputCls, "text-right tabular-nums")}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={l.amount}
+                    onChange={(e) => setLine(i, { amount: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeLine(i)}
+                    disabled={lines.length <= 1}
+                    className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent disabled:opacity-30"
+                    aria-label="Remove line"
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
+              ))}
+              <Button variant="ghost" size="sm" onClick={addLine} className="mt-1">
+                <Plus className="size-4" /> Add line
+              </Button>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label className="text-sm font-medium">Narration</label>

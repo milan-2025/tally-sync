@@ -155,12 +155,29 @@ export interface VoucherLineInput {
   amount: number; // always positive; drCr carries the direction
 }
 
+/** One inventory line of an item invoice (goods with quantity). */
+export interface VoucherItemInput {
+  stockItem: string;
+  quantity: number;
+  rate: number;
+  amount: number; // quantity * rate (taxable value, always positive)
+}
+
 /** Normalized voucher the app queues; the connector turns this into Tally XML. */
 export interface WriteVoucherPayload {
   voucherKind: VoucherKind;
   date: string; // ISO yyyy-mm-dd
   narration?: string;
+  /** Ledger entries (party + tax). For item invoices these are party + GST only. */
   lines: VoucherLineInput[];
+  /**
+   * Item-invoice mode (Purchase/Sales only). When present, the connector builds
+   * an inventory invoice: each item posts to `itemLedger` via an inventory entry.
+   * Item invoicing requires a licensed Tally with Item-Invoice mode enabled.
+   */
+  items?: VoucherItemInput[];
+  itemLedger?: string; // accounting ledger for the goods (Purchase/Sales A/c)
+  unit?: string; // unit of measure for the items (e.g. "Pcs")
 }
 
 /** Which kind of master a ledger-create represents (drives the Tally group). */

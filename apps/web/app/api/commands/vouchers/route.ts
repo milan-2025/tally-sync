@@ -12,6 +12,13 @@ const lineSchema = z.object({
   amount: z.number().positive().finite(),
 });
 
+const itemSchema = z.object({
+  stockItem: z.string().min(1).max(200),
+  quantity: z.number().positive().finite(),
+  rate: z.number().nonnegative().finite(),
+  amount: z.number().positive().finite(),
+});
+
 const schema = z.object({
   companyGuid: z.string().min(1),
   payload: z.object({
@@ -27,7 +34,10 @@ const schema = z.object({
     ]),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be yyyy-mm-dd"),
     narration: z.string().max(500).optional(),
-    lines: z.array(lineSchema).min(2).max(50),
+    lines: z.array(lineSchema).min(1).max(50),
+    items: z.array(itemSchema).max(100).optional(),
+    itemLedger: z.string().max(200).optional(),
+    unit: z.string().max(40).optional(),
   }),
 });
 
@@ -45,14 +55,32 @@ export async function POST(req: Request) {
     );
   }
 
-  // Double-entry must balance: total debit == total credit.
-  const { lines } = parsed.data.payload;
-  const dr = lines
-    .filter((l) => l.drCr === "dr")
-    .reduce((s, l) => s + l.amount, 0);
-  const cr = lines
-    .filter((l) => l.drCr === "cr")
-    .reduce((s, l) => s + l.amount, 0);
+  const { lines, items, itemLedger, voucherKind } = parsed.data.payload;
+
+  // Item invoices are Purchase/Sales only and need an accounting ledger.
+  if (items && items.length > 0) {
+    if (voucherKind !== "Purchase" && voucherKind !== "Sales") {
+      return NextResponse.json(
+        { error: "Item invoices are only for Purchase or Sales." },
+        { status: 400 }
+      );
+    }
+    if (!itemLedger || !itemLedger.trim()) {
+      return NextResponse.json(
+        { error: "Item invoices need a purchase/sales ledger." },
+        { status: 400 }
+      );
+    }
+  }
+
+  // Double-entry must balance. Items are debited on Purchase, credited on Sales.
+  const itemsTotal = (items ?? []).reduce((s, i) => s + i.amount, 0);
+  const dr =
+    lines.filter((l) => l.drCr === "dr").reduce((s, l) => s + l.amount, 0) +
+    (voucherKind === "Purchase" ? itemsTotal : 0);
+  const cr =
+    lines.filter((l) => l.drCr === "cr").reduce((s, l) => s + l.amount, 0) +
+    (voucherKind === "Sales" ? itemsTotal : 0);
   if (Math.round((dr - cr) * 100) !== 0) {
     return NextResponse.json(
       { error: `Debit (${dr}) and credit (${cr}) must be equal` },
