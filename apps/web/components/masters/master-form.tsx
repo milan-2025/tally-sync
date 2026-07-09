@@ -71,6 +71,7 @@ export function MasterForm({
   const [group, setGroup] = useState("");
   const [openingAmount, setOpeningAmount] = useState("");
   const [openingDrCr, setOpeningDrCr] = useState<"dr" | "cr">("dr");
+  const [pan, setPan] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,6 +104,7 @@ export function MasterForm({
       parent,
       billwise: preset.billwise,
       openingBalance,
+      pan: pan.trim() || undefined,
     };
     const res = await fetch("/api/commands/ledgers", {
       method: "POST",
@@ -114,6 +116,7 @@ export function MasterForm({
       setName("");
       setGroup("");
       setOpeningAmount("");
+      setPan("");
       router.refresh();
     } else {
       const data = await res.json().catch(() => ({}));
@@ -182,6 +185,19 @@ export function MasterForm({
                 </div>
               )}
             </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">PAN / IT Number <span className="text-muted-foreground font-normal">(optional)</span></label>
+              <input
+                className={inputCls}
+                placeholder="ABCDE1234F"
+                value={pan}
+                onChange={(e) => setPan(e.target.value.toUpperCase())}
+                maxLength={10}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
             {showOpeningBalance && (
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">

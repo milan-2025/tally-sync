@@ -25,6 +25,7 @@ const REPORTS = [
   { href: "/reports/gst", label: "GST Report", desc: "Input vs Output tax summary", icon: Scale },
   { href: "/reports/gstr1", label: "GSTR-1", desc: "Outward supplies (B2B & B2C)", icon: Scale },
   { href: "/reports/gstr3b", label: "GSTR-3B", desc: "Monthly GST return summary", icon: Scale },
+  { href: "/reports/tds", label: "TDS Report (Form 26Q)", desc: "TDS deductions by Section & PAN", icon: ReceiptText },
   { href: "/reports/daily", label: "Daily Auto-Report", desc: "Daily KPI digest", icon: TrendingUp },
 ];
 

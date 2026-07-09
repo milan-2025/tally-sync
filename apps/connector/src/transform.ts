@@ -192,6 +192,7 @@ export function transformLedgers(raw: unknown[]): LedgerDTO[] {
         alterId: fieldNum(l, "ALTERID"),
         gstin: fieldText(l, "PARTYGSTIN") || undefined,
         state: fieldText(l, "LEDSTATENAME") || undefined,
+        pan: fieldText(l, "INCOMETAXNUMBER") || undefined,
       };
     })
     .filter((l) => l.tallyGuid && l.name);
@@ -296,6 +297,33 @@ function extractTaxBreakups(v: unknown): TaxBreakup[] {
   return Array.from(breakups.values());
 }
 
+import type { TdsBreakup } from "@tally-sync/shared";
+
+function extractTdsBreakups(v: unknown): TdsBreakup[] {
+  const out: TdsBreakup[] = [];
+  if (v && typeof v === "object") {
+    const obj = v as Record<string, unknown>;
+    for (const key of ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"]) {
+      for (const e of asArray(obj[key])) {
+        const ledgerName = fieldText(e, "LEDGERNAME");
+        for (const tds of asArray((e as any)["TDSEXPENSEALLOCATIONS.LIST"])) {
+          const sectionCode = fieldText(tds, "TDSNATUREOFPAYMENT");
+          if (sectionCode) {
+            out.push({
+              ledgerName: ledgerName || "",
+              sectionCode,
+              taxableValue: fieldNum(tds, "TDSAPPLICABLEAMOUNT"),
+              tdsAmount: fieldNum(tds, "TDSAMOUNT"),
+              rate: 0, // Not explicitly stored in TDSEXPENSEALLOCATIONS.LIST usually
+            });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function transformVouchers(raw: unknown[]): VoucherDTO[] {
   return asArray(raw)
     .map((v) => {
@@ -318,6 +346,7 @@ export function transformVouchers(raw: unknown[]): VoucherDTO[] {
         alterId: fieldNum(v, "ALTERID"),
         entries: extractVoucherEntries(v),
         taxBreakups: extractTaxBreakups(v),
+        tdsBreakups: extractTdsBreakups(v),
       };
     })
     .filter((v) => v.tallyGuid);

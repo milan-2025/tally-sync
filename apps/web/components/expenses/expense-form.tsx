@@ -56,6 +56,10 @@ export function ExpenseForm({
   const [reference, setReference] = useState("");
   const [date, setDate] = useState(today());
   const [gst, setGst] = useState(DEFAULT_GST);
+  const [enableTds, setEnableTds] = useState(false);
+  const [tdsSection, setTdsSection] = useState("");
+  const [tdsLedger, setTdsLedger] = useState("");
+  const [tdsAmountStr, setTdsAmountStr] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,12 +70,14 @@ export function ExpenseForm({
   const base = num(amount);
   const taxLines = gstTaxLines(base, gst);
   const gstAmount = taxLines.reduce((s, t) => s + t.amount, 0);
-  const total = base + gstAmount;
+  const tdsAmount = enableTds ? num(tdsAmountStr) : 0;
+  const total = base + gstAmount - tdsAmount;
   const canSubmit =
     !!companyGuid &&
     !!ledger.trim() &&
     !!paidFrom.trim() &&
     base > 0 &&
+    (!enableTds || (!!tdsSection.trim() && !!tdsLedger.trim() && tdsAmount > 0)) &&
     !busy;
 
   function pickCategory(c: string) {
@@ -96,8 +102,16 @@ export function ExpenseForm({
           drCr: "dr" as const,
           amount: t.amount,
         })),
+        ...(enableTds && tdsAmount > 0 ? [{ ledgerName: tdsLedger.trim(), drCr: "cr" as const, amount: tdsAmount }] : []),
         { ledgerName: paidFrom.trim(), drCr: "cr", amount: total },
       ],
+      tdsBreakups: enableTds && tdsAmount > 0 ? [{
+        ledgerName: ledger.trim(),
+        sectionCode: tdsSection.trim(),
+        taxableValue: base,
+        tdsAmount: tdsAmount,
+        rate: (tdsAmount / base) * 100,
+      }] : undefined,
     };
     const res = await fetch("/api/commands/vouchers", {
       method: "POST",
@@ -108,6 +122,7 @@ export function ExpenseForm({
     if (res.ok) {
       setAmount("");
       setReference("");
+      setTdsAmountStr("");
       router.refresh();
     } else {
       const d = await res.json().catch(() => ({}));
@@ -208,6 +223,55 @@ export function ExpenseForm({
 
           <GstSection ledgerNames={ledgerNames} value={gst} onChange={setGst} />
 
+          <div className="rounded-lg border bg-background px-4 py-3 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-sm font-medium">Deduct TDS</h4>
+                <p className="text-xs text-muted-foreground">Apply Tax Deducted at Source</p>
+              </div>
+              <input 
+                type="checkbox" 
+                className="size-4" 
+                checked={enableTds} 
+                onChange={(e) => setEnableTds(e.target.checked)} 
+              />
+            </div>
+            {enableTds && (
+              <div className="grid gap-4 sm:grid-cols-3 pt-2 border-t">
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">Section</label>
+                  <input
+                    className={inputCls}
+                    placeholder="e.g. 194J"
+                    value={tdsSection}
+                    onChange={(e) => setTdsSection(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">TDS ledger</label>
+                  <input
+                    className={inputCls}
+                    list="expense-ledger-options"
+                    value={tdsLedger}
+                    onChange={(e) => setTdsLedger(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">Amount deducted</label>
+                  <input
+                    className={`${inputCls} text-right tabular-nums`}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={tdsAmountStr}
+                    onChange={(e) => setTdsAmountStr(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="rounded-lg border bg-muted/40 px-4 py-2.5 text-sm">
             {gst.rate > 0 && (
               <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
@@ -215,7 +279,13 @@ export function ExpenseForm({
                 <span>GST {formatCurrency(gstAmount)}</span>
               </div>
             )}
-            <div className="flex items-center justify-between">
+            {enableTds && tdsAmount > 0 && (
+              <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
+                <span>TDS Deducted</span>
+                <span className="text-destructive">-{formatCurrency(tdsAmount)}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between pt-1 border-t">
               <span className="text-muted-foreground">Total paid</span>
               <span className="font-semibold tabular-nums">{formatCurrency(total)}</span>
             </div>

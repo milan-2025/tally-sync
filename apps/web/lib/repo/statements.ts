@@ -668,3 +668,72 @@ export async function gstr3bReport(
     itcEligibleSgst
   };
 }
+
+export interface TdsReportRow {
+  sectionCode: string;
+  deducteePan: string;
+  partyName: string;
+  taxableValue: number;
+  tdsAmount: number;
+  transactions: number;
+}
+
+export async function tdsReport(
+  tenantId: string,
+  companyGuid: string,
+  start: Date,
+  end: Date
+): Promise<TdsReportRow[]> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const vouchers = await Voucher.find({
+    orgId,
+    companyGuid,
+    date: { $gte: start, $lte: end },
+    "tdsBreakups.0": { $exists: true }
+  }).lean();
+
+  const partyNames = new Set<string>();
+  vouchers.forEach(v => {
+    v.tdsBreakups?.forEach(tb => partyNames.add(tb.ledgerName || v.partyName));
+  });
+
+  const ledgers = await Ledger.find({
+    orgId,
+    companyGuid,
+    name: { $in: Array.from(partyNames) }
+  }).lean();
+
+  const panMap = new Map<string, string>();
+  for (const l of ledgers) {
+    if (l.pan) panMap.set(l.name, l.pan);
+  }
+
+  const reportMap = new Map<string, TdsReportRow>();
+
+  for (const v of vouchers) {
+    for (const tb of v.tdsBreakups || []) {
+      const party = tb.ledgerName || v.partyName;
+      const pan = panMap.get(party) || "UNREGISTERED";
+      const key = `${tb.sectionCode}|${pan}`;
+
+      const row = reportMap.get(key) || {
+        sectionCode: tb.sectionCode,
+        deducteePan: pan,
+        partyName: party,
+        taxableValue: 0,
+        tdsAmount: 0,
+        transactions: 0
+      };
+
+      row.taxableValue += tb.taxableValue;
+      row.tdsAmount += tb.tdsAmount;
+      row.transactions += 1;
+      
+      reportMap.set(key, row);
+    }
+  }
+
+  return Array.from(reportMap.values());
+}

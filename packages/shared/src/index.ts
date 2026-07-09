@@ -24,6 +24,7 @@ export interface LedgerDTO {
   alterId: number;
   gstin?: string;
   state?: string;
+  pan?: string;
 }
 
 /**
@@ -55,6 +56,16 @@ export interface TaxBreakup {
   sgstAmount: number;
 }
 
+/** TDS Tax Breakup for a voucher */
+export interface TdsBreakup {
+  sectionCode: string;
+  deducteePan?: string;
+  taxableValue: number;
+  tdsAmount: number;
+  rate: number;
+  ledgerName: string;
+}
+
 /** A single voucher (Day Book style). `alterId` drives delta sync. */
 export interface VoucherDTO {
   tallyGuid: string;
@@ -69,6 +80,8 @@ export interface VoucherDTO {
   entries: VoucherEntry[];
   /** Tax breakups for GST returns. */
   taxBreakups?: TaxBreakup[];
+  /** TDS deductions applied in this voucher. */
+  tdsBreakups?: TdsBreakup[];
 }
 
 /** Discriminated union of a batch of records the connector pushes. */
@@ -191,6 +204,7 @@ export interface WriteVoucherPayload {
   items?: VoucherItemInput[];
   itemLedger?: string; // accounting ledger for the goods (Purchase/Sales A/c)
   unit?: string; // unit of measure for the items (e.g. "Pcs")
+  tdsBreakups?: TdsBreakup[];
 }
 
 /** Which kind of master a ledger-create represents (drives the Tally group). */
@@ -203,6 +217,7 @@ export interface WriteLedgerPayload {
   parent: string; // Tally group, e.g. "Sundry Debtors"
   billwise?: boolean;
   openingBalance?: number; // signed: > 0 Dr, < 0 Cr; omitted/0 = none
+  pan?: string;
 }
 
 export type WriteCommandKind = "voucher.create" | "ledger.create";

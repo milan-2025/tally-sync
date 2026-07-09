@@ -92,7 +92,7 @@ export class TallyClient {
     const xml = collectionRequest(
       "TallySyncLedgers",
       "Ledger",
-      ["Name", "Parent", "Guid", "AlterID", "ClosingBalance", "OpeningBalance"],
+      ["Name", "Parent", "Guid", "AlterID", "ClosingBalance", "OpeningBalance", "PartyGSTIN", "LedStateName", "IncomeTaxNumber"],
       companyName
     );
     const data = await this.post(xml);
@@ -330,13 +330,21 @@ function tallyImportDate(iso: string): string {
   return iso.replace(/-/g, "");
 }
 
-function ledgerEntryXml(ledgerName: string, drCr: "dr" | "cr", amount: number): string {
+function ledgerEntryXml(ledgerName: string, drCr: "dr" | "cr", amount: number, tds?: import("@tally-sync/shared").TdsBreakup): string {
   const isDr = drCr === "dr";
   const amt = Math.abs(amount);
+  const tdsXml = tds 
+    ? `<TDSEXPENSEALLOCATIONS.LIST>
+        <TDSNATUREOFPAYMENT>${escapeXml(tds.sectionCode)}</TDSNATUREOFPAYMENT>
+        <TDSAPPLICABLEAMOUNT>${tds.taxableValue}</TDSAPPLICABLEAMOUNT>
+        <TDSAMOUNT>${tds.tdsAmount}</TDSAMOUNT>
+      </TDSEXPENSEALLOCATIONS.LIST>`
+    : "";
   return `<ALLLEDGERENTRIES.LIST>
           <LEDGERNAME>${escapeXml(ledgerName)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>${isDr ? "Yes" : "No"}</ISDEEMEDPOSITIVE>
           <AMOUNT>${isDr ? -amt : amt}</AMOUNT>
+          ${tdsXml}
         </ALLLEDGERENTRIES.LIST>`;
 }
 
@@ -376,7 +384,10 @@ function voucherImportRequest(
   const objView = itemInvoice ? "Invoice Voucher View" : "Accounting Voucher View";
 
   const ledgerLines = payload.lines
-    .map((l) => ledgerEntryXml(l.ledgerName, l.drCr, l.amount))
+    .map((l) => {
+      const tds = payload.tdsBreakups?.find(t => t.ledgerName === l.ledgerName);
+      return ledgerEntryXml(l.ledgerName, l.drCr, l.amount, tds);
+    })
     .join("\n        ");
 
   let inventoryLines = "";
@@ -447,6 +458,7 @@ function ledgerImportRequest(
           <NAME.LIST><NAME>${name}</NAME></NAME.LIST>
           <PARENT>${escapeXml(payload.parent)}</PARENT>
           <ISBILLWISEON>${payload.billwise ? "Yes" : "No"}</ISBILLWISEON>
+          ${payload.pan ? `<INCOMETAXNUMBER>${escapeXml(payload.pan)}</INCOMETAXNUMBER>` : ""}
           ${obLine}
         </LEDGER>
       </TALLYMESSAGE>
