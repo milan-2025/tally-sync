@@ -60,7 +60,8 @@ export class MockTallyClient {
 
   async importVoucher(
     _companyName: string,
-    _payload: WriteVoucherPayload
+    _payload: WriteVoucherPayload,
+    _action?: "Create" | "Alter"
   ): Promise<ImportResult> {
     // No real Tally in mock mode — pretend the create succeeded.
     return { ok: true, created: 1, altered: 0, lastVchId: `mock-${Date.now()}` };

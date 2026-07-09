@@ -31,6 +31,10 @@ interface Line {
   ledgerName: string;
   drCr: "dr" | "cr";
   amount: string; // kept as string for the input; parsed on submit
+  showBankDetails?: boolean;
+  instrumentNumber?: string;
+  instrumentDate?: string;
+  transactionType?: string;
 }
 
 function today() {
@@ -53,8 +57,8 @@ export function VoucherForm({
   const [date, setDate] = useState(today());
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState<Line[]>([
-    { ledgerName: "", drCr: "dr", amount: "" },
-    { ledgerName: "", drCr: "cr", amount: "" },
+    { ledgerName: "", drCr: "dr", amount: "", transactionType: "Cheque/DD" },
+    { ledgerName: "", drCr: "cr", amount: "", transactionType: "Cheque/DD" },
   ]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,11 +100,23 @@ export function VoucherForm({
           voucherKind: kind,
           date,
           narration: narration.trim() || undefined,
-          lines: lines.map((l) => ({
-            ledgerName: l.ledgerName.trim(),
-            drCr: l.drCr,
-            amount: num(l.amount),
-          })),
+          lines: lines.map((l) => {
+            const amount = num(l.amount);
+            return {
+              ledgerName: l.ledgerName.trim(),
+              drCr: l.drCr,
+              amount,
+              ...(l.showBankDetails && l.instrumentNumber ? {
+                bankAllocations: [{
+                  date,
+                  instrumentDate: l.instrumentDate || date,
+                  instrumentNumber: l.instrumentNumber,
+                  transactionType: l.transactionType || "Cheque/DD",
+                  amount
+                }]
+              } : {})
+            };
+          }),
         },
       }),
     });
@@ -179,45 +195,94 @@ export function VoucherForm({
               <span />
             </div>
             {lines.map((l, i) => (
-              <div
-                key={i}
-                className="grid grid-cols-[1fr_5.5rem_7rem_2rem] items-center gap-2"
-              >
-                <input
-                  className={inputCls}
-                  list="ledger-options"
-                  placeholder="Ledger name"
-                  value={l.ledgerName}
-                  onChange={(e) => setLine(i, { ledgerName: e.target.value })}
-                />
-                <select
-                  className={inputCls}
-                  value={l.drCr}
-                  onChange={(e) =>
-                    setLine(i, { drCr: e.target.value as "dr" | "cr" })
-                  }
-                >
-                  <option value="dr">Dr</option>
-                  <option value="cr">Cr</option>
-                </select>
-                <input
-                  className={cn(inputCls, "text-right tabular-nums")}
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={l.amount}
-                  onChange={(e) => setLine(i, { amount: e.target.value })}
-                />
-                <button
-                  type="button"
-                  onClick={() => removeLine(i)}
-                  disabled={lines.length <= 2}
-                  className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent disabled:opacity-30"
-                  aria-label="Remove line"
-                >
-                  <Trash2 className="size-4" />
-                </button>
+              <div key={i} className="space-y-2">
+                <div className="grid grid-cols-[1fr_5.5rem_7rem_2rem] items-center gap-2">
+                  <input
+                    className={inputCls}
+                    list="ledger-options"
+                    placeholder="Ledger name"
+                    value={l.ledgerName}
+                    onChange={(e) => setLine(i, { ledgerName: e.target.value })}
+                  />
+                  <select
+                    className={inputCls}
+                    value={l.drCr}
+                    onChange={(e) =>
+                      setLine(i, { drCr: e.target.value as "dr" | "cr" })
+                    }
+                  >
+                    <option value="dr">Dr</option>
+                    <option value="cr">Cr</option>
+                  </select>
+                  <input
+                    className={cn(inputCls, "text-right tabular-nums")}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={l.amount}
+                    onChange={(e) => setLine(i, { amount: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeLine(i)}
+                    disabled={lines.length <= 2}
+                    className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent disabled:opacity-30"
+                    aria-label="Remove line"
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
+                
+                {/* Bank Details Toggle & Fields */}
+                {(kind === "Payment" || kind === "Receipt" || kind === "Contra") && (
+                  <div className="pl-2">
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
+                      <input 
+                        type="checkbox" 
+                        checked={!!l.showBankDetails}
+                        onChange={(e) => setLine(i, { showBankDetails: e.target.checked })}
+                        className="rounded border-input"
+                      />
+                      Add Bank / Cheque Details
+                    </label>
+                    
+                    {l.showBankDetails && (
+                      <div className="grid gap-3 sm:grid-cols-3 pl-6 border-l-2 border-muted pb-2">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-medium uppercase text-muted-foreground">Type</label>
+                          <select
+                            className={cn(inputCls, "py-1.5 text-xs")}
+                            value={l.transactionType || "Cheque/DD"}
+                            onChange={(e) => setLine(i, { transactionType: e.target.value })}
+                          >
+                            <option value="Cheque/DD">Cheque / DD</option>
+                            <option value="e-Fund Transfer">e-Fund Transfer (NEFT/RTGS)</option>
+                            <option value="UPI">UPI</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-medium uppercase text-muted-foreground">Inst. No</label>
+                          <input
+                            className={cn(inputCls, "py-1.5 text-xs")}
+                            placeholder="Cheque / Ref No"
+                            value={l.instrumentNumber || ""}
+                            onChange={(e) => setLine(i, { instrumentNumber: e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-medium uppercase text-muted-foreground">Inst. Date</label>
+                          <input
+                            type="date"
+                            className={cn(inputCls, "py-1.5 text-xs")}
+                            value={l.instrumentDate || date}
+                            onChange={(e) => setLine(i, { instrumentDate: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
             <Button variant="ghost" size="sm" onClick={addLine} className="mt-1">

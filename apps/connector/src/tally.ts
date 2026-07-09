@@ -170,9 +170,10 @@ export class TallyClient {
   /** Create a voucher. Tally assigns the voucher number and GUID. */
   async importVoucher(
     companyName: string,
-    payload: WriteVoucherPayload
+    payload: WriteVoucherPayload,
+    action: "Create" | "Alter" = "Create"
   ): Promise<ImportResult> {
-    const result = await this.runImport(voucherImportRequest(companyName, payload));
+    const result = await this.runImport(voucherImportRequest(companyName, payload, action));
     // Item invoices need a licensed Tally with Item-Invoice mode enabled; when
     // they're rejected with no useful message (Educational mode / feature off),
     // surface a clear explanation instead of the generic "exceptions" text.
@@ -330,7 +331,13 @@ function tallyImportDate(iso: string): string {
   return iso.replace(/-/g, "");
 }
 
-function ledgerEntryXml(ledgerName: string, drCr: "dr" | "cr", amount: number, tds?: import("@tally-sync/shared").TdsBreakup): string {
+function ledgerEntryXml(
+  ledgerName: string, 
+  drCr: "dr" | "cr", 
+  amount: number, 
+  tds?: import("@tally-sync/shared").TdsBreakup,
+  bankAllocations?: import("@tally-sync/shared").BankAllocation[]
+): string {
   const isDr = drCr === "dr";
   const amt = Math.abs(amount);
   const tdsXml = tds 
@@ -340,11 +347,28 @@ function ledgerEntryXml(ledgerName: string, drCr: "dr" | "cr", amount: number, t
         <TDSAMOUNT>${tds.tdsAmount}</TDSAMOUNT>
       </TDSEXPENSEALLOCATIONS.LIST>`
     : "";
+
+  let bankXml = "";
+  if (bankAllocations && bankAllocations.length > 0) {
+    bankXml = bankAllocations.map(ba => {
+      return `<BANKALLOCATIONS.LIST>
+        <DATE>${ba.date}</DATE>
+        <INSTRUMENTDATE>${ba.instrumentDate}</INSTRUMENTDATE>
+        <INSTRUMENTNUMBER>${escapeXml(ba.instrumentNumber)}</INSTRUMENTNUMBER>
+        <TRANSACTIONTYPE>${escapeXml(ba.transactionType)}</TRANSACTIONTYPE>
+        ${ba.paymentFavouring ? `<PAYMENTFAVOURING>${escapeXml(ba.paymentFavouring)}</PAYMENTFAVOURING>` : ""}
+        <AMOUNT>${drCr === "cr" ? Math.abs(ba.amount) : -Math.abs(ba.amount)}</AMOUNT>
+        ${ba.bankersDate ? `<BANKERSDATE>${ba.bankersDate}</BANKERSDATE>` : ""}
+      </BANKALLOCATIONS.LIST>`;
+    }).join("\n        ");
+  }
+
   return `<ALLLEDGERENTRIES.LIST>
           <LEDGERNAME>${escapeXml(ledgerName)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>${isDr ? "Yes" : "No"}</ISDEEMEDPOSITIVE>
           <AMOUNT>${isDr ? -amt : amt}</AMOUNT>
           ${tdsXml}
+          ${bankXml}
         </ALLLEDGERENTRIES.LIST>`;
 }
 
@@ -376,7 +400,8 @@ function inventoryEntryXml(
 
 function voucherImportRequest(
   companyName: string,
-  payload: WriteVoucherPayload
+  payload: WriteVoucherPayload,
+  action: "Create" | "Alter" = "Create"
 ): string {
   const date = tallyImportDate(payload.date); // yyyy-mm-dd → YYYYMMDD
   const itemInvoice = !!(payload.items?.length && payload.itemLedger);
@@ -386,7 +411,7 @@ function voucherImportRequest(
   const ledgerLines = payload.lines
     .map((l) => {
       const tds = payload.tdsBreakups?.find(t => t.ledgerName === l.ledgerName);
-      return ledgerEntryXml(l.ledgerName, l.drCr, l.amount, tds);
+      return ledgerEntryXml(l.ledgerName, l.drCr, l.amount, tds, l.bankAllocations);
     })
     .join("\n        ");
 
@@ -398,6 +423,9 @@ function voucherImportRequest(
       .items!.map((i) => inventoryEntryXml(i, payload.itemLedger!, unit, isDebit))
       .join("\n        ");
   }
+
+  const vchKeyAttr = action === "Alter" && payload.tallyGuid ? ` VCHKEY="${escapeXml(payload.tallyGuid)}"` : "";
+  const vchNoAttr = action === "Alter" && payload.voucherNumber ? ` VCHNO="${escapeXml(payload.voucherNumber)}"` : "";
 
   return `<ENVELOPE>
   <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
@@ -412,7 +440,7 @@ function voucherImportRequest(
     </REQUESTDESC>
     <REQUESTDATA>
       <TALLYMESSAGE xmlns:UDF="TallyUDF">
-        <VOUCHER VCHTYPE="${escapeXml(payload.voucherKind)}" ACTION="Create" OBJVIEW="${objView}">
+        <VOUCHER VCHTYPE="${escapeXml(payload.voucherKind)}" ACTION="${action}" OBJVIEW="${objView}"${vchKeyAttr}${vchNoAttr}>
           <DATE>${date}</DATE>
           <EFFECTIVEDATE>${date}</EFFECTIVEDATE>
           <VOUCHERTYPENAME>${escapeXml(payload.voucherKind)}</VOUCHERTYPENAME>

@@ -70,6 +70,15 @@ export function createVoucherCommand(
   return enqueue(tenantId, userId, companyGuid, "voucher.create", payload);
 }
 
+export function alterVoucherCommand(
+  tenantId: string,
+  userId: string,
+  companyGuid: string,
+  payload: WriteVoucherPayload
+) {
+  return enqueue(tenantId, userId, companyGuid, "voucher.alter", payload);
+}
+
 export function createLedgerCommand(
   tenantId: string,
   userId: string,

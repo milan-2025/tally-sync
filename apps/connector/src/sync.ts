@@ -27,7 +27,8 @@ export interface TallySource {
   ): Promise<VoucherDTO[]>;
   importVoucher(
     companyName: string,
-    payload: WriteVoucherPayload
+    payload: WriteVoucherPayload,
+    action?: "Create" | "Alter"
   ): Promise<ImportResult>;
   importLedger(
     companyName: string,

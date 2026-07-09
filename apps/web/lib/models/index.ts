@@ -183,9 +183,20 @@ export const Ledger: Model<LedgerDoc> =
 // ---------------------------------------------------------------------------
 // Voucher
 // ---------------------------------------------------------------------------
+export interface BankAllocationDoc {
+  date: string;
+  instrumentDate: string;
+  instrumentNumber: string;
+  transactionType: string;
+  paymentFavouring?: string;
+  amount: number;
+  bankersDate?: string;
+}
+
 export interface VoucherEntryDoc {
   ledgerName: string;
   amount: number;
+  bankAllocations?: BankAllocationDoc[];
 }
 
 export interface TaxBreakupDoc {
@@ -235,7 +246,24 @@ const VoucherSchema = new Schema<VoucherDoc>({
   narration: { type: String, default: "" },
   alterId: { type: Number, default: 0 },
   entries: {
-    type: [{ ledgerName: String, amount: Number, _id: false }],
+    type: [{ 
+      ledgerName: String, 
+      amount: Number, 
+      bankAllocations: {
+        type: [{
+          date: String,
+          instrumentDate: String,
+          instrumentNumber: String,
+          transactionType: String,
+          paymentFavouring: String,
+          amount: Number,
+          bankersDate: String,
+          _id: false
+        }],
+        default: undefined
+      },
+      _id: false 
+    }],
     default: [],
   },
   taxBreakups: {

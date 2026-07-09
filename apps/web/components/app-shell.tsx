@@ -24,6 +24,7 @@ import {
   ReceiptText,
   BarChart3,
   Database,
+  Building2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { can, type Capability } from "@/lib/permissions";
@@ -58,6 +59,7 @@ const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }
   { href: "/masters", label: "Masters", icon: Users, cap: "post" },
   { href: "/ledgers", label: "Ledgers", icon: BookOpen, cap: "view" },
   { href: "/outstandings", label: "Outstandings", icon: Wallet, cap: "view" },
+  { href: "/banking", label: "Banking & BRS", icon: Building2, cap: "post" },
   { href: "/reports", label: "Reports", icon: BarChart3, cap: "view" },
   { href: "/import", label: "Import Data", icon: Database, cap: "post" },
   { href: "/backup", label: "Backup", icon: Database, cap: "manage" },

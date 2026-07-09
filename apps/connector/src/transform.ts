@@ -238,8 +238,26 @@ function extractVoucherEntries(v: unknown): VoucherEntry[] {
       for (const e of asArray(obj[key])) {
         const ledgerName = fieldText(e, "LEDGERNAME");
         if (!ledgerName) continue;
+        
+        const bankAllocations: any[] = [];
+        for (const ba of asArray((e as any)["BANKALLOCATIONS.LIST"])) {
+          bankAllocations.push({
+            date: fieldText(ba, "DATE"),
+            instrumentDate: fieldText(ba, "INSTRUMENTDATE"),
+            instrumentNumber: fieldText(ba, "INSTRUMENTNUMBER"),
+            transactionType: fieldText(ba, "TRANSACTIONTYPE"),
+            paymentFavouring: fieldText(ba, "PAYMENTFAVOURING"),
+            amount: fieldNum(ba, "AMOUNT"),
+            bankersDate: fieldText(ba, "BANKERSDATE"),
+          });
+        }
+
         // Tally native AMOUNT is Dr-negative; flip to our Dr-positive convention.
-        out.push({ ledgerName, amount: -fieldNum(e, "AMOUNT") });
+        out.push({ 
+          ledgerName, 
+          amount: -fieldNum(e, "AMOUNT"),
+          ...(bankAllocations.length > 0 ? { bankAllocations } : {})
+        });
       }
     }
   }

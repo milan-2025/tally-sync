@@ -99,7 +99,9 @@ async function applyOne(
   try {
     let result: Awaited<ReturnType<TallySource["importVoucher"]>>;
     if (command.kind === "voucher.create") {
-      result = await source.importVoucher(command.companyName, command.payload);
+      result = await source.importVoucher(command.companyName, command.payload, "Create");
+    } else if (command.kind === "voucher.alter") {
+      result = await source.importVoucher(command.companyName, command.payload, "Alter");
     } else if (command.kind === "ledger.create") {
       result = await source.importLedger(command.companyName, command.payload);
     } else {

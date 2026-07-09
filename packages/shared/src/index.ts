@@ -45,6 +45,7 @@ export interface GroupDTO {
 export interface VoucherEntry {
   ledgerName: string;
   amount: number;
+  bankAllocations?: BankAllocation[];
 }
 
 /** GST Tax Breakup for a single rate bracket on a voucher */
@@ -174,11 +175,22 @@ export type VoucherKind =
   | "Purchase"
   | "Sales";
 
+export interface BankAllocation {
+  date: string;           
+  instrumentDate: string; 
+  instrumentNumber: string; 
+  transactionType: string;  
+  paymentFavouring?: string;
+  amount: number;
+  bankersDate?: string; 
+}
+
 /** One ledger line of a voucher, in a neutral (non-Tally) form. */
 export interface VoucherLineInput {
   ledgerName: string;
   drCr: "dr" | "cr";
   amount: number; // always positive; drCr carries the direction
+  bankAllocations?: BankAllocation[];
 }
 
 /** One inventory line of an item invoice (goods with quantity). */
@@ -191,6 +203,8 @@ export interface VoucherItemInput {
 
 /** Normalized voucher the app queues; the connector turns this into Tally XML. */
 export interface WriteVoucherPayload {
+  tallyGuid?: string; // required for Alter
+  voucherNumber?: string;
   voucherKind: VoucherKind;
   date: string; // ISO yyyy-mm-dd
   narration?: string;
@@ -220,7 +234,7 @@ export interface WriteLedgerPayload {
   pan?: string;
 }
 
-export type WriteCommandKind = "voucher.create" | "ledger.create";
+export type WriteCommandKind = "voucher.create" | "voucher.alter" | "ledger.create";
 export type WriteCommandStatus =
   | "pending"
   | "applied"
@@ -236,6 +250,7 @@ interface WriteCommandBase {
 /** A queued write, as the connector receives it (discriminated by `kind`). */
 export type WriteCommandDTO =
   | (WriteCommandBase & { kind: "voucher.create"; payload: WriteVoucherPayload })
+  | (WriteCommandBase & { kind: "voucher.alter"; payload: WriteVoucherPayload })
   | (WriteCommandBase & { kind: "ledger.create"; payload: WriteLedgerPayload });
 
 /** Result of applying one command into Tally (connector → server). */
