@@ -4,6 +4,7 @@ import type {
   LedgerDTO,
   VoucherDTO,
   VoucherEntry,
+  TaxBreakup,
 } from "@tally-sync/shared";
 
 /**
@@ -189,6 +190,8 @@ export function transformLedgers(raw: unknown[]): LedgerDTO[] {
         closingBalance: fieldBalance(l, "CLOSINGBALANCE"),
         openingBalance: fieldBalance(l, "OPENINGBALANCE"),
         alterId: fieldNum(l, "ALTERID"),
+        gstin: fieldText(l, "PARTYGSTIN") || undefined,
+        state: fieldText(l, "LEDSTATENAME") || undefined,
       };
     })
     .filter((l) => l.tallyGuid && l.name);
@@ -242,6 +245,57 @@ function extractVoucherEntries(v: unknown): VoucherEntry[] {
   return out;
 }
 
+function extractTaxBreakups(v: unknown): TaxBreakup[] {
+  const breakups = new Map<number, TaxBreakup>();
+
+  if (v && typeof v === "object") {
+    const obj = v as Record<string, unknown>;
+    const keys = ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST", "ALLINVENTORYENTRIES.LIST", "INVENTORYENTRIES.LIST"];
+    
+    for (const key of keys) {
+      for (const e of asArray(obj[key])) {
+        // Find rate. Tally stores rate in GSTTAXRATE (or sometimes inside nested RATEDETAILS.LIST)
+        let rate = fieldNum(e, "GSTTAXRATE");
+        if (!rate && e && typeof e === "object") {
+          // Look into RATEDETAILS.LIST if present
+          const rdList = asArray((e as any)["RATEDETAILS.LIST"]);
+          for (const rd of rdList) {
+            if (fieldText(rd, "GSTRATEDUTYHEAD") === "Central Tax" || fieldText(rd, "GSTRATEDUTYHEAD") === "State Tax") {
+              rate = fieldNum(rd, "GSTRATE") * 2; // CGST/SGST rate is half of IGST rate
+              break;
+            }
+            if (fieldText(rd, "GSTRATEDUTYHEAD") === "Integrated Tax") {
+              rate = fieldNum(rd, "GSTRATE");
+              break;
+            }
+          }
+        }
+
+        const taxable = fieldNum(e, "GSTASSESSABLEVALUE") || fieldNum(e, "VATASSESSABLEVALUE") || 0;
+        const igst = fieldNum(e, "IGSTLIABILITY");
+        const cgst = fieldNum(e, "CGSTLIABILITY");
+        const sgst = fieldNum(e, "SGSTLIABILITY");
+        
+        if (rate > 0 || taxable > 0 || igst > 0 || cgst > 0 || sgst > 0) {
+          const b = breakups.get(rate) || {
+            taxRate: rate,
+            taxableValue: 0,
+            igstAmount: 0,
+            cgstAmount: 0,
+            sgstAmount: 0,
+          };
+          b.taxableValue += taxable;
+          b.igstAmount += igst;
+          b.cgstAmount += cgst;
+          b.sgstAmount += sgst;
+          breakups.set(rate, b);
+        }
+      }
+    }
+  }
+  return Array.from(breakups.values());
+}
+
 export function transformVouchers(raw: unknown[]): VoucherDTO[] {
   return asArray(raw)
     .map((v) => {
@@ -263,6 +317,7 @@ export function transformVouchers(raw: unknown[]): VoucherDTO[] {
         narration: fieldText(v, "NARRATION"),
         alterId: fieldNum(v, "ALTERID"),
         entries: extractVoucherEntries(v),
+        taxBreakups: extractTaxBreakups(v),
       };
     })
     .filter((v) => v.tallyGuid);

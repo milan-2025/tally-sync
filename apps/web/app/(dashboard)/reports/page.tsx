@@ -23,6 +23,8 @@ const REPORTS = [
   { href: "/reports/bank-book", label: "Bank Book", desc: "Chronological bank transactions", icon: Landmark },
   { href: "/reports/ledger-statement", label: "Ledger Statement", desc: "Drill-down statement by ledger", icon: ReceiptText },
   { href: "/reports/gst", label: "GST Report", desc: "Input vs Output tax summary", icon: Scale },
+  { href: "/reports/gstr1", label: "GSTR-1", desc: "Outward supplies (B2B & B2C)", icon: Scale },
+  { href: "/reports/gstr3b", label: "GSTR-3B", desc: "Monthly GST return summary", icon: Scale },
   { href: "/reports/daily", label: "Daily Auto-Report", desc: "Daily KPI digest", icon: TrendingUp },
 ];
 

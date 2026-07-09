@@ -489,3 +489,182 @@ export async function dailyReport(
     todayProfit,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Phase E: GST Returns (GSTR-1 & GSTR-3B)
+// ---------------------------------------------------------------------------
+
+export interface Gstr1B2bRow {
+  gstin: string;
+  partyName: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  invoiceValue: number;
+  taxableValue: number;
+  igstAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  state: string;
+}
+
+export interface Gstr1B2cRow {
+  state: string;
+  taxRate: number;
+  taxableValue: number;
+  igstAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+}
+
+export async function gstr1Report(
+  tenantId: string,
+  companyGuid: string,
+  start: Date,
+  end: Date
+) {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+  
+  // Get all Sales and Credit/Debit Note vouchers with tax breakups
+  const vouchers = await Voucher.find({
+    orgId,
+    companyGuid,
+    voucherType: { $in: ["Sales", "Credit Note", "Debit Note"] },
+    date: { $gte: start, $lte: end },
+    "taxBreakups.0": { $exists: true }
+  }).lean();
+
+  // Get ledgers to find GSTIN and State
+  const partyNames = new Set(vouchers.map(v => v.partyName));
+  const ledgers = await Ledger.find({
+    orgId,
+    companyGuid,
+    name: { $in: Array.from(partyNames) }
+  }).lean();
+  
+  const ledgerMap = new Map<string, { gstin?: string, state?: string }>();
+  for (const l of ledgers) {
+    ledgerMap.set(l.name, { gstin: l.gstin, state: l.state });
+  }
+
+  const b2b: Gstr1B2bRow[] = [];
+  const b2cMap = new Map<string, Gstr1B2cRow>();
+
+  for (const v of vouchers) {
+    const lInfo = ledgerMap.get(v.partyName) || {};
+    const gstin = lInfo.gstin;
+    const state = lInfo.state || "Unknown";
+
+    const isB2B = !!gstin;
+
+    if (isB2B) {
+      let tVal = 0, iAmt = 0, cAmt = 0, sAmt = 0;
+      for (const tb of v.taxBreakups || []) {
+        tVal += tb.taxableValue;
+        iAmt += tb.igstAmount;
+        cAmt += tb.cgstAmount;
+        sAmt += tb.sgstAmount;
+      }
+      b2b.push({
+        gstin,
+        partyName: v.partyName,
+        invoiceNumber: v.voucherNumber,
+        invoiceDate: v.date.toISOString().slice(0, 10),
+        invoiceValue: v.amount,
+        taxableValue: tVal,
+        igstAmount: iAmt,
+        cgstAmount: cAmt,
+        sgstAmount: sAmt,
+        state
+      });
+    } else {
+      for (const tb of v.taxBreakups || []) {
+        const key = `${state}|${tb.taxRate}`;
+        const row = b2cMap.get(key) || {
+          state,
+          taxRate: tb.taxRate,
+          taxableValue: 0,
+          igstAmount: 0,
+          cgstAmount: 0,
+          sgstAmount: 0
+        };
+        row.taxableValue += tb.taxableValue;
+        row.igstAmount += tb.igstAmount;
+        row.cgstAmount += tb.cgstAmount;
+        row.sgstAmount += tb.sgstAmount;
+        b2cMap.set(key, row);
+      }
+    }
+  }
+
+  return {
+    b2b,
+    b2c: Array.from(b2cMap.values())
+  };
+}
+
+export interface Gstr3bSummary {
+  outwardTaxable: number;
+  outwardIgst: number;
+  outwardCgst: number;
+  outwardSgst: number;
+
+  itcEligibleIgst: number;
+  itcEligibleCgst: number;
+  itcEligibleSgst: number;
+}
+
+export async function gstr3bReport(
+  tenantId: string,
+  companyGuid: string,
+  start: Date,
+  end: Date
+): Promise<Gstr3bSummary> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+  
+  // Outward: Sales
+  const sales = await Voucher.find({
+    orgId,
+    companyGuid,
+    voucherType: "Sales",
+    date: { $gte: start, $lte: end }
+  }).lean();
+
+  let outwardTaxable = 0, outwardIgst = 0, outwardCgst = 0, outwardSgst = 0;
+  for (const v of sales) {
+    for (const tb of v.taxBreakups || []) {
+      outwardTaxable += tb.taxableValue;
+      outwardIgst += tb.igstAmount;
+      outwardCgst += tb.cgstAmount;
+      outwardSgst += tb.sgstAmount;
+    }
+  }
+
+  // Inward: Purchase
+  const purchases = await Voucher.find({
+    orgId,
+    companyGuid,
+    voucherType: "Purchase",
+    date: { $gte: start, $lte: end }
+  }).lean();
+
+  let itcEligibleIgst = 0, itcEligibleCgst = 0, itcEligibleSgst = 0;
+  for (const v of purchases) {
+    for (const tb of v.taxBreakups || []) {
+      itcEligibleIgst += tb.igstAmount;
+      itcEligibleCgst += tb.cgstAmount;
+      itcEligibleSgst += tb.sgstAmount;
+    }
+  }
+
+  return {
+    outwardTaxable,
+    outwardIgst,
+    outwardCgst,
+    outwardSgst,
+    itcEligibleIgst,
+    itcEligibleCgst,
+    itcEligibleSgst
+  };
+}

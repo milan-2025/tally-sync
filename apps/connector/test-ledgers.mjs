@@ -18,7 +18,7 @@ const xml = `<ENVELOPE>
       <TDL><TDLMESSAGE>
         <COLLECTION NAME="TallySyncLedgersProbe" ISMODIFY="No">
           <TYPE>Ledger</TYPE>
-          <FETCH>Name, Parent, ClosingBalance, OpeningBalance</FETCH>
+          <FETCH>Name, Parent, ClosingBalance, OpeningBalance, PartyGSTIN, StateName</FETCH>
         </COLLECTION>
       </TDLMESSAGE></TDL>
     </DESC>

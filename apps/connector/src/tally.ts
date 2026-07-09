@@ -222,7 +222,7 @@ export class TallyClient {
       collectionRequest(
         "TallySyncLedgers",
         "Ledger",
-        ["Name", "Parent", "Guid", "AlterID", "ClosingBalance", "OpeningBalance"],
+        ["Name", "Parent", "Guid", "AlterID", "ClosingBalance", "OpeningBalance", "PARTYGSTIN", "LEDSTATENAME"],
         companyName
       )
     );
@@ -290,7 +290,7 @@ function voucherCollectionRequest(
     <VERSION>1</VERSION>
     <TALLYREQUEST>Export</TALLYREQUEST>
     <TYPE>Collection</TYPE>
-    <ID>Day Book</ID>
+    <ID>TallySyncVouchers</ID>
   </HEADER>
   <BODY>
     <DESC>
@@ -301,9 +301,9 @@ function voucherCollectionRequest(
         <SVTODATE>${toDate}</SVTODATE>
       </STATICVARIABLES>
       <TDL><TDLMESSAGE>
-        <COLLECTION NAME="Day Book" ISMODIFY="No">
+        <COLLECTION NAME="TallySyncVouchers" ISMODIFY="No">
           <TYPE>Voucher</TYPE>
-          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, AllLedgerEntries</FETCH>
+          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, AllLedgerEntries, AllInventoryEntries</FETCH>
         </COLLECTION>
       </TDLMESSAGE></TDL>
     </DESC>

@@ -153,6 +153,8 @@ export interface LedgerDoc {
   closingBalance: number;
   openingBalance: number;
   alterId: number;
+  gstin?: string;
+  state?: string;
   updatedAt: Date;
 }
 
@@ -165,6 +167,8 @@ const LedgerSchema = new Schema<LedgerDoc>({
   closingBalance: { type: Number, default: 0 },
   openingBalance: { type: Number, default: 0 },
   alterId: { type: Number, default: 0 },
+  gstin: { type: String },
+  state: { type: String },
   updatedAt: { type: Date, default: Date.now },
 });
 LedgerSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });
@@ -182,6 +186,14 @@ export interface VoucherEntryDoc {
   amount: number;
 }
 
+export interface TaxBreakupDoc {
+  taxRate: number;
+  taxableValue: number;
+  igstAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+}
+
 export interface VoucherDoc {
   _id: mongoose.Types.ObjectId;
   orgId: mongoose.Types.ObjectId;
@@ -195,6 +207,7 @@ export interface VoucherDoc {
   narration: string;
   alterId: number;
   entries: VoucherEntryDoc[];
+  taxBreakups?: TaxBreakupDoc[];
   updatedAt: Date;
 }
 
@@ -211,6 +224,10 @@ const VoucherSchema = new Schema<VoucherDoc>({
   alterId: { type: Number, default: 0 },
   entries: {
     type: [{ ledgerName: String, amount: Number, _id: false }],
+    default: [],
+  },
+  taxBreakups: {
+    type: [{ taxRate: Number, taxableValue: Number, igstAmount: Number, cgstAmount: Number, sgstAmount: Number, _id: false }],
     default: [],
   },
   updatedAt: { type: Date, default: Date.now },

@@ -22,6 +22,8 @@ export interface LedgerDTO {
   closingBalance: number;
   openingBalance: number;
   alterId: number;
+  gstin?: string;
+  state?: string;
 }
 
 /**
@@ -44,6 +46,15 @@ export interface VoucherEntry {
   amount: number;
 }
 
+/** GST Tax Breakup for a single rate bracket on a voucher */
+export interface TaxBreakup {
+  taxRate: number;
+  taxableValue: number;
+  igstAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+}
+
 /** A single voucher (Day Book style). `alterId` drives delta sync. */
 export interface VoucherDTO {
   tallyGuid: string;
@@ -56,6 +67,8 @@ export interface VoucherDTO {
   alterId: number;
   /** Ledger lines that make up the voucher (Dr positive, Cr negative). */
   entries: VoucherEntry[];
+  /** Tax breakups for GST returns. */
+  taxBreakups?: TaxBreakup[];
 }
 
 /** Discriminated union of a batch of records the connector pushes. */
