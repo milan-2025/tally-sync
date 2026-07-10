@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
-import { Ledger, Voucher } from "@/lib/models";
+import { Ledger, Voucher, TallyGroup } from "@/lib/models";
 import { loadGroupClassifier } from "@/lib/repo/groups";
 
 /**
@@ -795,4 +795,61 @@ export async function tdsReport(
   }
 
   return Array.from(reportMap.values());
+}
+
+// ---------------------------------------------------------------------------
+// Picker / list helpers (used by report pages to populate filters). All scoped
+// by orgId + companyGuid so they can only ever list the caller's own data.
+// ---------------------------------------------------------------------------
+
+/** All ledger names for a company (for the ledger-statement picker). */
+export async function listLedgerNames(
+  tenantId: string,
+  companyGuid: string
+): Promise<string[]> {
+  await connectToDatabase();
+  const docs = await Ledger.find({ orgId: oid(tenantId), companyGuid })
+    .select("name")
+    .sort({ name: 1 })
+    .lean();
+  return docs.map((d) => d.name);
+}
+
+/** Bank-nature ledger names (classified via the group hierarchy). */
+export async function listBankLedgerNamesByNature(
+  tenantId: string,
+  companyGuid: string
+): Promise<string[]> {
+  await connectToDatabase();
+  const [classifier, docs] = await Promise.all([
+    loadGroupClassifier(tenantId, companyGuid),
+    Ledger.find({ orgId: oid(tenantId), companyGuid }).select("name parent").lean(),
+  ]);
+  return docs
+    .filter((l) => classifier.natureOf(l.parent) === "bank")
+    .map((l) => l.name);
+}
+
+/** All group names for a company (for the GST tax-group picker). */
+export async function listGroupNames(
+  tenantId: string,
+  companyGuid: string
+): Promise<string[]> {
+  await connectToDatabase();
+  const docs = await TallyGroup.find({ orgId: oid(tenantId), companyGuid })
+    .select("name")
+    .sort({ name: 1 })
+    .lean();
+  return docs.map((d) => d.name);
+}
+
+/** Full ledger + voucher dump for a company (backup export). */
+export async function exportCompanyData(tenantId: string, companyGuid: string) {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+  const [ledgers, vouchers] = await Promise.all([
+    Ledger.find({ orgId, companyGuid }).lean(),
+    Voucher.find({ orgId, companyGuid }).lean(),
+  ]);
+  return { ledgers, vouchers };
 }

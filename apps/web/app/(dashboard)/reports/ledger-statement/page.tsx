@@ -1,10 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
-import { ledgerStatement } from "@/lib/repo/statements";
-import { Ledger } from "@/lib/models";
-import mongoose from "mongoose";
-import { connectToDatabase } from "@/lib/mongodb";
+import { ledgerStatement, listLedgerNames } from "@/lib/repo/statements";
 import { ReportShell } from "@/components/reports/report-shell";
 import { BookTable } from "@/components/reports/book-table";
 import { FilterSelect } from "@/components/reports/filter-select";
@@ -31,13 +28,8 @@ export default async function LedgerStatementPage({
     );
   }
   
-  await connectToDatabase();
-  const allLedgers = await Ledger.find({ orgId: new mongoose.Types.ObjectId(tenant.orgId), companyGuid: active.companyGuid })
-    .select("name")
-    .sort({ name: 1 })
-    .lean();
-  
-  const options = allLedgers.map(l => ({ value: l.name, label: l.name }));
+  const ledgerNames = await listLedgerNames(tenant.orgId, active.companyGuid);
+  const options = ledgerNames.map((name) => ({ value: name, label: name }));
 
   const resolvedSearchParams = await searchParams;
   const filterLedger = resolvedSearchParams.ledger;
