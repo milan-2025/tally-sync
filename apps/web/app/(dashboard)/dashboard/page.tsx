@@ -10,13 +10,12 @@ import {
   Receipt,
   TrendingUp,
   TrendingDown,
-  RefreshCw,
   Inbox,
 } from "lucide-react";
 import { getSessionTenant } from "@/lib/tenant";
 import { getOverview } from "@/lib/repo/reports";
 import { getActiveCompany } from "@/lib/repo/companies";
-import { formatCurrency, formatRelativeTime } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import { StatCard } from "@/components/stat-card";
 import { EmptyState } from "@/components/empty-state";
 import { OutstandingsChart } from "@/components/dashboard/outstandings-chart";
@@ -27,7 +26,6 @@ import {
   CardDescription,
   CardContent,
 } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 
 import { DateRangeFilter } from "@/components/dashboard/date-range-filter";
 
@@ -76,23 +74,19 @@ export default async function OverviewPage(
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
           <p className="text-sm text-muted-foreground">
-            Key balances synced from TallyPrime.
+            Key balances for your business.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <DateRangeFilter />
-          <Badge variant="outline" className="gap-1.5 h-8">
-            <RefreshCw className="size-3" />
-            Last sync {formatRelativeTime(s?.lastSyncedAt ?? null)}
-          </Badge>
         </div>
       </div>
 
       {!hasData ? (
         <EmptyState
           icon={Inbox}
-          title="No data synced yet"
-          description="Run the connector on the PC where TallyPrime is installed. Your ledgers and vouchers will appear here within one sync cycle."
+          title="No data yet"
+          description="Create a company and add ledgers, or import your existing books from Tally. Your balances and reports will appear here."
         />
       ) : (
         <>

@@ -2,6 +2,14 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Ledger, Voucher, TallyGroup } from "@/lib/models";
 import { loadGroupClassifier } from "@/lib/repo/groups";
+import { computeLedgerBalances, computePeriodMovements } from "@/lib/repo/postings";
+import { calculateClosingStockFIFO } from "@/lib/repo/inventory";
+
+/** A financial-year window for period-scoped statements. */
+export interface Period {
+  start: Date;
+  end: Date;
+}
 
 /**
  * Financial statements + reports, computed from synced ledgers/vouchers and the
@@ -20,19 +28,21 @@ export interface TrialBalanceRow {
   cr: number;
 }
 
-export async function trialBalance(tenantId: string, companyGuid: string) {
-  await connectToDatabase();
-  const docs = await Ledger.find({ orgId: oid(tenantId), companyGuid })
-    .select("name parent closingBalance")
-    .sort({ parent: 1, name: 1 })
-    .lean();
-  const rows: TrialBalanceRow[] = docs
-    .filter((d) => Math.round(d.closingBalance * 100) !== 0)
+export async function trialBalance(
+  tenantId: string,
+  companyGuid: string,
+  asOf?: Date
+) {
+  // Balances computed from postings up to `asOf` (year-end), else all-time.
+  const balances = await computeLedgerBalances(tenantId, companyGuid, asOf);
+  const rows: TrialBalanceRow[] = balances
+    .filter((d) => Math.round(d.balance * 100) !== 0)
+    .sort((a, b) => a.parent.localeCompare(b.parent) || a.name.localeCompare(b.name))
     .map((d) => ({
       name: d.name,
       parent: d.parent,
-      dr: d.closingBalance > 0 ? d.closingBalance : 0,
-      cr: d.closingBalance < 0 ? -d.closingBalance : 0,
+      dr: d.balance > 0 ? d.balance : 0,
+      cr: d.balance < 0 ? -d.balance : 0,
     }));
   const totalDr = rows.reduce((s, r) => s + r.dr, 0);
   const totalCr = rows.reduce((s, r) => s + r.cr, 0);
@@ -46,20 +56,40 @@ interface ClassifiedLedger {
   cb: number;
   nature: string;
 }
-async function classifiedLedgers(
+
+/** Classified CUMULATIVE balances as-at a date (for balance sheet / trial balance). */
+async function classifiedBalances(
   tenantId: string,
-  companyGuid: string
+  companyGuid: string,
+  asOf?: Date
 ): Promise<ClassifiedLedger[]> {
-  const orgId = oid(tenantId);
-  const [classifier, docs] = await Promise.all([
+  const [classifier, balances] = await Promise.all([
     loadGroupClassifier(tenantId, companyGuid),
-    Ledger.find({ orgId, companyGuid }).select("name parent closingBalance").lean(),
+    computeLedgerBalances(tenantId, companyGuid, asOf),
   ]);
-  return docs.map((d) => ({
-    name: d.name,
-    parent: d.parent,
-    cb: d.closingBalance,
-    nature: classifier.natureOf(d.parent),
+  return balances.map((b) => ({
+    name: b.name,
+    parent: b.parent,
+    cb: b.balance,
+    nature: classifier.natureOf(b.parent),
+  }));
+}
+
+/** Classified WITHIN-PERIOD movement (for P&L / expense report of one year). */
+async function classifiedMovements(
+  tenantId: string,
+  companyGuid: string,
+  period: Period
+): Promise<ClassifiedLedger[]> {
+  const [classifier, movements] = await Promise.all([
+    loadGroupClassifier(tenantId, companyGuid),
+    computePeriodMovements(tenantId, companyGuid, period.start, period.end),
+  ]);
+  return movements.map((m) => ({
+    name: m.name,
+    parent: m.parent,
+    cb: m.balance,
+    nature: classifier.natureOf(m.parent),
   }));
 }
 
@@ -69,10 +99,17 @@ export interface AmountRow {
   amount: number;
 }
 
-// --- Profit & Loss ---
-export async function profitAndLoss(tenantId: string, companyGuid: string) {
+// --- Profit & Loss (for one financial year when `period` is given) ---
+export async function profitAndLoss(
+  tenantId: string,
+  companyGuid: string,
+  period?: Period
+) {
   await connectToDatabase();
-  const leds = await classifiedLedgers(tenantId, companyGuid);
+  // Period → activity within the year (resets each year); no period → all-time.
+  const leds = period
+    ? await classifiedMovements(tenantId, companyGuid, period)
+    : await classifiedBalances(tenantId, companyGuid);
   const nonZero = (l: ClassifiedLedger) => Math.round(l.cb * 100) !== 0;
   const income: AmountRow[] = leds
     .filter((l) => l.nature === "income" && nonZero(l))
@@ -80,6 +117,12 @@ export async function profitAndLoss(tenantId: string, companyGuid: string) {
   const expense: AmountRow[] = leds
     .filter((l) => l.nature === "expense" && nonZero(l))
     .map((l) => ({ name: l.name, parent: l.parent, amount: l.cb }));
+
+  const closingStockValue = await calculateClosingStockFIFO(tenantId, companyGuid, period?.end);
+  if (Math.round(closingStockValue * 100) !== 0) {
+    income.push({ name: "Closing Stock", parent: "Stock-in-Hand", amount: closingStockValue });
+  }
+
   const totalIncome = income.reduce((s, r) => s + r.amount, 0);
   const totalExpense = expense.reduce((s, r) => s + r.amount, 0);
   return {
@@ -91,13 +134,17 @@ export async function profitAndLoss(tenantId: string, companyGuid: string) {
   };
 }
 
-// --- Balance Sheet ---
+// --- Balance Sheet (as-at the year-end when `asOf` is given) ---
 const ASSET_NATURES = new Set(["cash", "bank", "receivable", "asset"]);
 const LIABILITY_NATURES = new Set(["payable", "liability"]);
 
-export async function balanceSheet(tenantId: string, companyGuid: string) {
+export async function balanceSheet(
+  tenantId: string,
+  companyGuid: string,
+  asOf?: Date
+) {
   await connectToDatabase();
-  const leds = await classifiedLedgers(tenantId, companyGuid);
+  const leds = await classifiedBalances(tenantId, companyGuid, asOf);
   const nonZero = (l: ClassifiedLedger) => Math.round(l.cb * 100) !== 0;
   const assets: AmountRow[] = leds
     .filter((l) => ASSET_NATURES.has(l.nature) && nonZero(l))
@@ -105,13 +152,21 @@ export async function balanceSheet(tenantId: string, companyGuid: string) {
   const liabilities: AmountRow[] = leds
     .filter((l) => LIABILITY_NATURES.has(l.nature) && nonZero(l))
     .map((l) => ({ name: l.name, parent: l.parent, amount: -l.cb })); // Cr → positive
-  const income = leds
+  // Accumulated profit up to the date = retained earnings (sits under Capital).
+  let incomeTotal = leds
     .filter((l) => l.nature === "income")
     .reduce((s, l) => s - l.cb, 0);
-  const expense = leds
+  const expenseTotal = leds
     .filter((l) => l.nature === "expense")
     .reduce((s, l) => s + l.cb, 0);
-  const netProfit = income - expense;
+  
+  const closingStockValue = await calculateClosingStockFIFO(tenantId, companyGuid, asOf);
+  if (Math.round(closingStockValue * 100) !== 0) {
+    assets.push({ name: "Closing Stock", parent: "Stock-in-Hand", amount: closingStockValue });
+    incomeTotal += closingStockValue;
+  }
+
+  const netProfit = incomeTotal - expenseTotal;
   return {
     assets: assets.sort((a, b) => b.amount - a.amount),
     liabilities: liabilities.sort((a, b) => b.amount - a.amount),
@@ -121,26 +176,29 @@ export async function balanceSheet(tenantId: string, companyGuid: string) {
   };
 }
 
-// --- Expense report (expense heads with totals) ---
+// --- Expense report (expense heads with totals, within a year if given) ---
 export async function expenseReport(
   tenantId: string,
   companyGuid: string,
+  period?: Period,
   limit = 25,
   skip = 0
 ) {
   await connectToDatabase();
-  const leds = await classifiedLedgers(tenantId, companyGuid);
+  const leds = period
+    ? await classifiedMovements(tenantId, companyGuid, period)
+    : await classifiedBalances(tenantId, companyGuid);
   const rows: AmountRow[] = leds
     .filter((l) => l.nature === "expense" && Math.round(l.cb * 100) !== 0)
     .map((l) => ({ name: l.name, parent: l.parent, amount: l.cb }))
     .sort((a, b) => b.amount - a.amount);
-    
+
   const totalAmount = rows.reduce((s, r) => s + r.amount, 0);
-  
-  return { 
-    rows: rows.slice(skip, skip + limit), 
-    total: rows.length, 
-    totalAmount 
+
+  return {
+    rows: rows.slice(skip, skip + limit),
+    total: rows.length,
+    totalAmount,
   };
 }
 
@@ -157,15 +215,17 @@ export async function voucherReport(
   tenantId: string,
   companyGuid: string,
   types: string[],
+  period?: Period,
   limit = 25,
   skip = 0
 ) {
   await connectToDatabase();
-  const filter = {
+  const filter: Record<string, unknown> = {
     orgId: oid(tenantId),
     companyGuid,
     voucherType: { $in: types },
   };
+  if (period) filter.date = { $gte: period.start, $lte: period.end };
   const [docs, totalRecords, agg] = await Promise.all([
     Voucher.find(filter)
       .select("date voucherType voucherNumber partyName amount")
@@ -239,54 +299,97 @@ function computeRunningBalance(
   });
 }
 
+/**
+ * Chronological running-balance book for a set of ledgers. When `period` is set,
+ * the year's opening = base opening + those ledgers' movement BEFORE the year,
+ * and rows are limited to vouchers within the year (correct per-year carry-in).
+ */
+async function ledgerSetBook(
+  tenantId: string,
+  companyGuid: string,
+  ledgerNames: string[],
+  baseOpening: number,
+  period: Period | undefined,
+  limit: number,
+  skip: number
+) {
+  const orgId = oid(tenantId);
+  const nameSet = new Set(ledgerNames);
+
+  let opening = baseOpening;
+  const vfilter: Record<string, unknown> = {
+    orgId,
+    companyGuid,
+    "entries.ledgerName": { $in: ledgerNames },
+  };
+
+  if (period) {
+    const pre = await Voucher.aggregate<{ total: number }>([
+      {
+        $match: {
+          orgId,
+          companyGuid,
+          date: { $lt: period.start },
+          "entries.ledgerName": { $in: ledgerNames },
+        },
+      },
+      { $unwind: "$entries" },
+      { $match: { "entries.ledgerName": { $in: ledgerNames } } },
+      { $group: { _id: null, total: { $sum: "$entries.amount" } } },
+    ]);
+    opening += pre[0]?.total ?? 0;
+    vfilter.date = { $gte: period.start, $lte: period.end };
+  }
+
+  const vouchers = await Voucher.find(vfilter)
+    .select("date voucherNumber voucherType entries")
+    .sort({ date: 1 })
+    .lean();
+
+  const rowsRaw = vouchers.map((v) => ({
+    date: v.date,
+    voucherNumber: v.voucherNumber,
+    voucherType: v.voucherType,
+    particulars: getParticulars(v.entries, nameSet),
+    amount: v.entries
+      .filter((e) => nameSet.has(e.ledgerName))
+      .reduce((s, e) => s + e.amount, 0),
+  }));
+
+  const rows = computeRunningBalance(opening, rowsRaw);
+  return {
+    openingBalance: opening,
+    rows: rows.slice(skip, skip + limit),
+    total: rows.length,
+    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : opening,
+  };
+}
+
 // --- Cash Book ---
 export async function cashBook(
   tenantId: string,
   companyGuid: string,
+  period?: Period,
   limit = 25,
   skip = 0
 ) {
   await connectToDatabase();
   const orgId = oid(tenantId);
-
   const classifier = await loadGroupClassifier(tenantId, companyGuid);
   const ledgers = await Ledger.find({ orgId, companyGuid })
-    .select("name parent openingBalance closingBalance")
+    .select("name parent openingBalance")
     .lean();
   const cashLedgers = ledgers.filter((l) => classifier.natureOf(l.parent) === "cash");
-  const cashLedgerNames = new Set(cashLedgers.map((l) => l.name));
-
-  const openingBalance = cashLedgers.reduce((sum, l) => sum + l.openingBalance, 0);
-
-  const vouchers = await Voucher.find({
-    orgId,
+  const baseOpening = cashLedgers.reduce((sum, l) => sum + l.openingBalance, 0);
+  return ledgerSetBook(
+    tenantId,
     companyGuid,
-    "entries.ledgerName": { $in: Array.from(cashLedgerNames) },
-  })
-    .select("date voucherNumber voucherType entries")
-    .sort({ date: 1 })
-    .lean();
-
-  const rowsRaw = vouchers.map((v) => {
-    const amount = v.entries
-      .filter((e) => cashLedgerNames.has(e.ledgerName))
-      .reduce((s, e) => s + e.amount, 0);
-    return {
-      date: v.date,
-      voucherNumber: v.voucherNumber,
-      voucherType: v.voucherType,
-      particulars: getParticulars(v.entries, cashLedgerNames),
-      amount,
-    };
-  });
-
-  const rows = computeRunningBalance(openingBalance, rowsRaw);
-  return {
-    openingBalance,
-    rows: rows.slice(skip, skip + limit),
-    total: rows.length,
-    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : openingBalance,
-  };
+    cashLedgers.map((l) => l.name),
+    baseOpening,
+    period,
+    limit,
+    skip
+  );
 }
 
 // --- Bank Book ---
@@ -294,54 +397,28 @@ export async function bankBook(
   tenantId: string,
   companyGuid: string,
   filterLedger?: string,
+  period?: Period,
   limit = 25,
   skip = 0
 ) {
   await connectToDatabase();
   const orgId = oid(tenantId);
-
   const classifier = await loadGroupClassifier(tenantId, companyGuid);
   const ledgers = await Ledger.find({ orgId, companyGuid })
-    .select("name parent openingBalance closingBalance")
+    .select("name parent openingBalance")
     .lean();
   let bankLedgers = ledgers.filter((l) => classifier.natureOf(l.parent) === "bank");
-
-  if (filterLedger) {
-    bankLedgers = bankLedgers.filter((l) => l.name === filterLedger);
-  }
-
-  const bankLedgerNames = new Set(bankLedgers.map((l) => l.name));
-  const openingBalance = bankLedgers.reduce((sum, l) => sum + l.openingBalance, 0);
-
-  const vouchers = await Voucher.find({
-    orgId,
+  if (filterLedger) bankLedgers = bankLedgers.filter((l) => l.name === filterLedger);
+  const baseOpening = bankLedgers.reduce((sum, l) => sum + l.openingBalance, 0);
+  return ledgerSetBook(
+    tenantId,
     companyGuid,
-    "entries.ledgerName": { $in: Array.from(bankLedgerNames) },
-  })
-    .select("date voucherNumber voucherType entries")
-    .sort({ date: 1 })
-    .lean();
-
-  const rowsRaw = vouchers.map((v) => {
-    const amount = v.entries
-      .filter((e) => bankLedgerNames.has(e.ledgerName))
-      .reduce((s, e) => s + e.amount, 0);
-    return {
-      date: v.date,
-      voucherNumber: v.voucherNumber,
-      voucherType: v.voucherType,
-      particulars: getParticulars(v.entries, bankLedgerNames),
-      amount,
-    };
-  });
-
-  const rows = computeRunningBalance(openingBalance, rowsRaw);
-  return {
-    openingBalance,
-    rows: rows.slice(skip, skip + limit),
-    total: rows.length,
-    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : openingBalance,
-  };
+    bankLedgers.map((l) => l.name),
+    baseOpening,
+    period,
+    limit,
+    skip
+  );
 }
 
 // --- Ledger Statement ---
@@ -349,46 +426,23 @@ export async function ledgerStatement(
   tenantId: string,
   companyGuid: string,
   ledgerName: string,
+  period?: Period,
   limit = 25,
   skip = 0
 ) {
   await connectToDatabase();
   const orgId = oid(tenantId);
-
   const ledger = await Ledger.findOne({ orgId, companyGuid, name: ledgerName }).lean();
   if (!ledger) return { openingBalance: 0, rows: [], total: 0, closingBalance: 0 };
-
-  const targetNames = new Set([ledger.name]);
-
-  const vouchers = await Voucher.find({
-    orgId,
+  return ledgerSetBook(
+    tenantId,
     companyGuid,
-    "entries.ledgerName": ledgerName,
-  })
-    .select("date voucherNumber voucherType entries")
-    .sort({ date: 1 })
-    .lean();
-
-  const rowsRaw = vouchers.map((v) => {
-    const amount = v.entries
-      .filter((e) => e.ledgerName === ledgerName)
-      .reduce((s, e) => s + e.amount, 0);
-    return {
-      date: v.date,
-      voucherNumber: v.voucherNumber,
-      voucherType: v.voucherType,
-      particulars: getParticulars(v.entries, targetNames),
-      amount,
-    };
-  });
-
-  const rows = computeRunningBalance(ledger.openingBalance, rowsRaw);
-  return {
-    openingBalance: ledger.openingBalance,
-    rows: rows.slice(skip, skip + limit),
-    total: rows.length,
-    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : ledger.openingBalance,
-  };
+    [ledger.name],
+    ledger.openingBalance,
+    period,
+    limit,
+    skip
+  );
 }
 
 // --- GST Report ---
@@ -402,7 +456,8 @@ export interface GstReportSummary {
 export async function gstReport(
   tenantId: string,
   companyGuid: string,
-  taxGroupName: string = "Duties & Taxes"
+  taxGroupName: string = "Duties & Taxes",
+  period?: Period
 ): Promise<GstReportSummary> {
   await connectToDatabase();
   const orgId = oid(tenantId);
@@ -412,13 +467,14 @@ export async function gstReport(
     .lean();
   const taxLedgerNames = new Set(taxLedgers.map((l) => l.name));
 
-  const vouchers = await Voucher.find({
+  const vfilter: Record<string, unknown> = {
     orgId,
     companyGuid,
     "entries.ledgerName": { $in: Array.from(taxLedgerNames) },
-  })
-    .select("entries")
-    .lean();
+  };
+  if (period) vfilter.date = { $gte: period.start, $lte: period.end };
+
+  const vouchers = await Voucher.find(vfilter).select("entries").lean();
 
   const ledgerSummary = new Map<string, { outputTax: number; inputTax: number }>();
   for (const name of taxLedgerNames) {
@@ -487,7 +543,7 @@ export async function dailyReport(
 
   const [classifier, ledgers, dayVouchers] = await Promise.all([
     loadGroupClassifier(tenantId, companyGuid),
-    Ledger.find({ orgId, companyGuid }).select("name parent closingBalance").lean(),
+    computeLedgerBalances(tenantId, companyGuid),
     Voucher.find({ orgId, companyGuid, date: { $gte: start, $lt: end } })
       .select("voucherType amount entries")
       .lean(),
@@ -501,7 +557,7 @@ export async function dailyReport(
 
   for (const l of ledgers) {
     const nature = classifier.natureOf(l.parent);
-    const cb = l.closingBalance;
+    const cb = l.balance;
     if (nature === "cash") cashBalance += cb;
     else if (nature === "bank") bankBalance += cb;
     else if (nature === "receivable" && cb !== 0) pendingCollections += cb;
@@ -563,6 +619,14 @@ export interface Gstr1B2cRow {
   sgstAmount: number;
 }
 
+export interface Gstr1HsnRow {
+  hsnCode: string;
+  taxableValue: number;
+  igstAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+}
+
 export async function gstr1Report(
   tenantId: string,
   companyGuid: string,
@@ -580,7 +644,7 @@ export async function gstr1Report(
     date: { $gte: start, $lte: end },
     "taxBreakups.0": { $exists: true }
   })
-    .select("voucherType date voucherNumber partyName amount taxBreakups")
+    .select("voucherType date voucherNumber partyName amount taxBreakups partyGstin placeOfSupply")
     .lean();
 
   // Get ledgers to find GSTIN and State
@@ -600,11 +664,12 @@ export async function gstr1Report(
 
   const b2b: Gstr1B2bRow[] = [];
   const b2cMap = new Map<string, Gstr1B2cRow>();
+  const hsnMap = new Map<string, Gstr1HsnRow>();
 
   for (const v of vouchers) {
     const lInfo = ledgerMap.get(v.partyName) || {};
-    const gstin = lInfo.gstin;
-    const state = lInfo.state || "Unknown";
+    const gstin = v.partyGstin || lInfo.gstin;
+    const state = v.placeOfSupply || lInfo.state || "Unknown";
 
     const isB2B = !!gstin;
 
@@ -646,11 +711,29 @@ export async function gstr1Report(
         b2cMap.set(key, row);
       }
     }
+
+    // Process HSN Summary
+    for (const tb of v.taxBreakups || []) {
+      const hsn = tb.hsnCode?.trim() || "Unknown";
+      const row = hsnMap.get(hsn) || {
+        hsnCode: hsn,
+        taxableValue: 0,
+        igstAmount: 0,
+        cgstAmount: 0,
+        sgstAmount: 0
+      };
+      row.taxableValue += tb.taxableValue;
+      row.igstAmount += tb.igstAmount;
+      row.cgstAmount += tb.cgstAmount;
+      row.sgstAmount += tb.sgstAmount;
+      hsnMap.set(hsn, row);
+    }
   }
 
   return {
     b2b,
-    b2c: Array.from(b2cMap.values())
+    b2c: Array.from(b2cMap.values()),
+    hsnSummary: Array.from(hsnMap.values())
   };
 }
 

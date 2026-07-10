@@ -1,52 +1,8 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
-import type { CompaniesReportResponse } from "@tally-sync/shared";
-import { getDeviceTenant, getSessionTenant } from "@/lib/tenant";
-import { reportCompanies, listCompanies } from "@/lib/repo/companies";
-import { getDeviceResyncRequestedAt } from "@/lib/repo/devices";
+import { getSessionTenant } from "@/lib/tenant";
+import { listCompanies } from "@/lib/repo/companies";
 
 export const runtime = "nodejs";
-
-const reportSchema = z.object({
-  companies: z.array(
-    z.object({
-      guid: z.string().min(1),
-      name: z.string().min(1),
-      startingFrom: z.string().optional(),
-    })
-  ),
-});
-
-/** Connector reports the Tally companies it can see; gets back the active one. */
-export async function POST(req: Request) {
-  const tenant = await getDeviceTenant(req.headers.get("authorization"));
-  if (!tenant) {
-    return NextResponse.json({ error: "Invalid device token" }, { status: 401 });
-  }
-
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-  const parsed = reportSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Validation failed" }, { status: 400 });
-  }
-
-  const { activeCompanyGuid } = await reportCompanies(
-    tenant.orgId,
-    tenant.deviceId,
-    parsed.data.companies
-  );
-  const resyncRequestedAt = await getDeviceResyncRequestedAt(
-    tenant.orgId,
-    tenant.deviceId
-  );
-  const res: CompaniesReportResponse = { activeCompanyGuid, resyncRequestedAt };
-  return NextResponse.json(res);
-}
 
 /** Dashboard lists the org's known companies. */
 export async function GET() {

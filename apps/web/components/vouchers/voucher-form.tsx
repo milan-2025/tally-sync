@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Trash2, Loader2, CheckCircle2, XCircle, Clock } from "lucide-react";
-import type { VoucherKind, WriteVoucherPayload } from "@tally-sync/shared";
-import type { CommandView } from "@/lib/repo/commands";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { Plus, Trash2, Loader2, CheckCircle2 } from "lucide-react";
+import type { VoucherKind } from "@tally-sync/shared";
+import type { RecentVoucher } from "@/lib/repo/reports";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -45,12 +45,12 @@ export function VoucherForm({
   companyGuid,
   companyName,
   ledgerNames,
-  recentCommands,
+  recentVouchers,
 }: {
   companyGuid: string | null;
   companyName: string | null;
   ledgerNames: string[];
-  recentCommands: CommandView[];
+  recentVouchers: RecentVoucher[];
 }) {
   const router = useRouter();
   const [kind, setKind] = useState<VoucherKind>("Payment");
@@ -130,7 +130,7 @@ export function VoucherForm({
       router.refresh();
     } else {
       const data = await res.json().catch(() => ({}));
-      setError(data.error || "Could not queue the voucher.");
+      setError(data.error || "Could not post the voucher.");
     }
   }
 
@@ -141,8 +141,8 @@ export function VoucherForm({
           <CardTitle>New voucher</CardTitle>
           <CardDescription>
             {companyName
-              ? `Queued for ${companyName}. Posts to Tally when the connector is online.`
-              : "No active company — pair and sync a connector first."}
+              ? `Posts directly to ${companyName}.`
+              : "No active company — create or import a company first."}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -305,7 +305,7 @@ export function VoucherForm({
 
           <Button onClick={submit} disabled={!canSubmit} className="w-full sm:w-auto">
             {busy && <Loader2 className="size-4 animate-spin" />}
-            Queue voucher
+            Post voucher
           </Button>
         </CardContent>
       </Card>
@@ -313,60 +313,33 @@ export function VoucherForm({
       <Card className="h-fit">
         <CardHeader>
           <CardTitle className="text-base">Recent entries</CardTitle>
-          <CardDescription>Status of vouchers you queued.</CardDescription>
+          <CardDescription>Vouchers posted to your books.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2 p-3">
-          {recentCommands.length === 0 ? (
+          {recentVouchers.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-              Nothing queued yet.
+              Nothing posted yet.
             </p>
           ) : (
-            recentCommands.map((c) => {
-              const p = c.payload as WriteVoucherPayload;
-              const amt = (p.lines || [])
-                .filter((l) => l.drCr === "dr")
-                .reduce((s, l) => s + l.amount, 0);
-              return (
-                <div key={c.id} className="rounded-lg border px-3 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium">{p.voucherKind}</span>
-                    <StatusBadge status={c.status} />
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between text-xs text-muted-foreground">
-                    <span>
-                      {p.date} · ₹{amt.toFixed(2)}
-                    </span>
-                    <span>{formatRelativeTime(c.createdAt)}</span>
-                  </div>
-                  {c.status === "failed" && c.lastError && (
-                    <p className="mt-1 text-xs text-destructive">{c.lastError}</p>
-                  )}
+            recentVouchers.map((v) => (
+              <div key={v.id} className="rounded-lg border px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{v.voucherType}</span>
+                  <Badge variant="success" className="gap-1">
+                    <CheckCircle2 className="size-3" /> Posted
+                  </Badge>
                 </div>
-              );
-            })
+                <div className="mt-0.5 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>
+                    {v.date} · ₹{v.amount.toFixed(2)}
+                  </span>
+                  <span>{v.voucherNumber}</span>
+                </div>
+              </div>
+            ))
           )}
         </CardContent>
       </Card>
     </div>
-  );
-}
-
-function StatusBadge({ status }: { status: string }) {
-  if (status === "applied")
-    return (
-      <Badge variant="success" className="gap-1">
-        <CheckCircle2 className="size-3" /> Posted
-      </Badge>
-    );
-  if (status === "failed")
-    return (
-      <Badge variant="destructive" className="gap-1">
-        <XCircle className="size-3" /> Failed
-      </Badge>
-    );
-  return (
-    <Badge variant="secondary" className="gap-1">
-      <Clock className="size-3" /> Pending
-    </Badge>
   );
 }

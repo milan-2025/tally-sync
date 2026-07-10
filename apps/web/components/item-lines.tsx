@@ -11,9 +11,10 @@ export interface ItemRow {
   stockItem: string;
   qty: string;
   rate: string;
+  hsnCode?: string;
 }
 
-export const EMPTY_ITEM: ItemRow = { stockItem: "", qty: "", rate: "" };
+export const EMPTY_ITEM: ItemRow = { stockItem: "", qty: "", rate: "", hsnCode: "" };
 
 export function rowAmount(r: ItemRow): number {
   const q = Number(r.qty);
@@ -60,8 +61,9 @@ export function ItemLines({
       </datalist>
 
       <div className="space-y-2">
-        <div className="grid grid-cols-[1fr_4.5rem_5.5rem_6rem_2rem] items-center gap-2 text-xs font-medium text-muted-foreground">
+        <div className="grid grid-cols-[1fr_6rem_4.5rem_5.5rem_6rem_2rem] items-center gap-2 text-xs font-medium text-muted-foreground">
           <span>Stock item</span>
+          <span>HSN</span>
           <span className="text-right">Qty</span>
           <span className="text-right">Rate</span>
           <span className="text-right">Amount</span>
@@ -70,13 +72,19 @@ export function ItemLines({
         {items.map((r, i) => (
           <div
             key={i}
-            className="grid grid-cols-[1fr_4.5rem_5.5rem_6rem_2rem] items-center gap-2"
+            className="grid grid-cols-[1fr_6rem_4.5rem_5.5rem_6rem_2rem] items-center gap-2"
           >
             <input
               className={inputCls}
               placeholder="Item name"
               value={r.stockItem}
               onChange={(e) => setRow(i, { stockItem: e.target.value })}
+            />
+            <input
+              className={cn(inputCls, "px-2")}
+              placeholder="HSN"
+              value={r.hsnCode || ""}
+              onChange={(e) => setRow(i, { hsnCode: e.target.value })}
             />
             <input
               className={cn(inputCls, "px-2 text-right tabular-nums")}

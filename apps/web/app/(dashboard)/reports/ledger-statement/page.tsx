@@ -2,9 +2,11 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { ledgerStatement, listLedgerNames } from "@/lib/repo/statements";
+import { getReportContext } from "@/lib/repo/financial-years";
 import { ReportShell } from "@/components/reports/report-shell";
 import { BookTable } from "@/components/reports/book-table";
 import { FilterSelect } from "@/components/reports/filter-select";
+import { FyFilter } from "@/components/reports/fy-filter";
 import { Pagination } from "@/components/pagination";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +14,7 @@ export const dynamic = "force-dynamic";
 export default async function LedgerStatementPage({
   searchParams,
 }: {
-  searchParams: Promise<{ ledger?: string; page?: string }>;
+  searchParams: Promise<{ ledger?: string; page?: string; fy?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -33,26 +35,28 @@ export default async function LedgerStatementPage({
 
   const resolvedSearchParams = await searchParams;
   const filterLedger = resolvedSearchParams.ledger;
-  const { page } = resolvedSearchParams;
+  const { page, fy } = resolvedSearchParams;
   const currentPage = Number(page) || 1;
   const limit = 25;
   const skip = (currentPage - 1) * limit;
 
-  const { openingBalance, rows, total, closingBalance } = filterLedger 
-    ? await ledgerStatement(tenant.orgId, active.companyGuid, filterLedger, limit, skip)
+  const ctx = await getReportContext(tenant.orgId, active.companyGuid, fy);
+  const { openingBalance, rows, total, closingBalance } = filterLedger
+    ? await ledgerStatement(tenant.orgId, active.companyGuid, filterLedger, ctx.selected, limit, skip)
     : { openingBalance: 0, rows: [], total: 0, closingBalance: 0 };
 
   return (
     <ReportShell
       title="Ledger Statement"
-      subtitle={active.companyName}
+      subtitle={`${active.companyName} · FY ${ctx.selected.label}`}
     >
-      <div className="mb-4 flex items-center justify-end">
+      <div className="mb-4 flex items-center justify-end gap-2">
         <FilterSelect
           paramName="ledger"
           options={options}
           placeholder="Select a ledger..."
         />
+        <FyFilter periods={ctx.periods.map((p) => p.label)} current={ctx.selected.label} />
       </div>
       {!filterLedger ? (
         <div className="flex h-40 items-center justify-center rounded-xl border border-dashed text-muted-foreground">

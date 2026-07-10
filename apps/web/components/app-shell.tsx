@@ -9,7 +9,6 @@ import {
   LayoutDashboard,
   BookOpen,
   Wallet,
-  PlugZap,
   TrendingUp,
   Menu,
   LogOut,
@@ -25,6 +24,8 @@ import {
   BarChart3,
   Database,
   Building2,
+  Building,
+  CalendarDays,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { can, type Capability } from "@/lib/permissions";
@@ -57,13 +58,15 @@ const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }
   { href: "/sales", label: "Sales", icon: Tag, cap: "post" },
   { href: "/expenses", label: "Expenses", icon: ReceiptText, cap: "post" },
   { href: "/masters", label: "Masters", icon: Users, cap: "post" },
+  { href: "/companies", label: "Companies", icon: Building, cap: "manage" },
+  { href: "/financial-years", label: "Financial Years", icon: CalendarDays, cap: "manage" },
   { href: "/ledgers", label: "Ledgers", icon: BookOpen, cap: "view" },
   { href: "/outstandings", label: "Outstandings", icon: Wallet, cap: "view" },
   { href: "/banking", label: "Banking & BRS", icon: Building2, cap: "post" },
   { href: "/reports", label: "Reports", icon: BarChart3, cap: "view" },
   { href: "/import", label: "Import Data", icon: Database, cap: "post" },
+  { href: "/import-tally", label: "Import from Tally", icon: Database, cap: "manage" },
   { href: "/backup", label: "Backup", icon: Database, cap: "manage" },
-  { href: "/connectors", label: "Connectors", icon: PlugZap, cap: "manage" },
   { href: "/audit", label: "Audit log", icon: ScrollText, cap: "manage" },
   { href: "/team", label: "Team", icon: Shield, cap: "admin" },
 ];

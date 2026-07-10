@@ -2,9 +2,17 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { can } from "@/lib/permissions";
 import { listCompanies } from "@/lib/repo/companies";
-import { listLedgers } from "@/lib/repo/reports";
-import { listRecentCommands } from "@/lib/repo/commands";
+import { listLedgers, listRecentVouchers } from "@/lib/repo/reports";
 import { VoucherForm } from "@/components/vouchers/voucher-form";
+
+const VOUCHER_TYPES = [
+  "Payment",
+  "Receipt",
+  "Contra",
+  "Journal",
+  "Debit Note",
+  "Credit Note",
+];
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +26,7 @@ export default async function VouchersPage() {
   const [ledgersRes, recent] = active
     ? await Promise.all([
         listLedgers(tenant.orgId, active.companyGuid),
-        listRecentCommands(tenant.orgId, active.companyGuid, "voucher.create"),
+        listRecentVouchers(tenant.orgId, active.companyGuid, VOUCHER_TYPES),
       ])
     : [{ data: [], total: 0 }, []];
 
@@ -29,15 +37,15 @@ export default async function VouchersPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Vouchers</h1>
         <p className="text-sm text-muted-foreground">
-          Create Payment, Receipt, Contra and Journal entries — they post to Tally
-          through the connector.
+          Create Payment, Receipt, Contra and Journal entries — they post
+          directly to your books.
         </p>
       </div>
       <VoucherForm
         companyGuid={active?.companyGuid ?? null}
         companyName={active?.companyName ?? null}
         ledgerNames={ledgers.map((l) => l.name)}
-        recentCommands={recent}
+        recentVouchers={recent}
       />
     </div>
   );

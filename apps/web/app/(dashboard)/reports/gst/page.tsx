@@ -2,8 +2,10 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { gstReport, listGroupNames } from "@/lib/repo/statements";
+import { getReportContext } from "@/lib/repo/financial-years";
 import { ReportShell } from "@/components/reports/report-shell";
 import { FilterSelect } from "@/components/reports/filter-select";
+import { FyFilter } from "@/components/reports/fy-filter";
 import { formatCurrency } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatementPanel } from "@/components/reports/statement-panel";
@@ -13,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function GstReportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ group?: string }>;
+  searchParams: Promise<{ group?: string; fy?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -38,23 +40,25 @@ export default async function GstReportPage({
   
   const resolvedSearchParams = await searchParams;
   const taxGroup = resolvedSearchParams.group || defaultGroup;
-  
-  const summary = taxGroup 
-    ? await gstReport(tenant.orgId, active.companyGuid, taxGroup)
+
+  const ctx = await getReportContext(tenant.orgId, active.companyGuid, resolvedSearchParams.fy);
+  const summary = taxGroup
+    ? await gstReport(tenant.orgId, active.companyGuid, taxGroup, ctx.selected)
     : { ledgers: [], totalOutput: 0, totalInput: 0, netPayable: 0 };
 
   return (
     <ReportShell
       title="GST Report"
-      subtitle={active.companyName}
+      subtitle={`${active.companyName} · FY ${ctx.selected.label}`}
     >
-      <div className="mb-4 flex items-center justify-end">
+      <div className="mb-4 flex items-center justify-end gap-2">
         <FilterSelect
           paramName="group"
           options={options}
           defaultValue={defaultGroup}
           placeholder="Select Tax Group..."
         />
+        <FyFilter periods={ctx.periods.map((p) => p.label)} current={ctx.selected.label} />
       </div>
       {!taxGroup ? (
         <div className="flex h-40 items-center justify-center rounded-xl border border-dashed text-muted-foreground">

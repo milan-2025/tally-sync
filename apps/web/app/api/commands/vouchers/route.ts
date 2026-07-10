@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCapability } from "@/lib/tenant";
-import { createVoucherCommand } from "@/lib/repo/commands";
+import { postVoucher } from "@/lib/repo/postings";
 import { writeAudit } from "@/lib/repo/audit";
 
 export const runtime = "nodejs";
@@ -17,6 +17,25 @@ const itemSchema = z.object({
   quantity: z.number().positive().finite(),
   rate: z.number().nonnegative().finite(),
   amount: z.number().positive().finite(),
+  hsnCode: z.string().max(20).optional(),
+});
+
+const taxBreakupSchema = z.object({
+  taxRate: z.number().nonnegative(),
+  taxableValue: z.number().nonnegative(),
+  igstAmount: z.number().nonnegative(),
+  cgstAmount: z.number().nonnegative(),
+  sgstAmount: z.number().nonnegative(),
+  hsnCode: z.string().max(20).optional(),
+});
+
+const tdsBreakupSchema = z.object({
+  sectionCode: z.string().min(1),
+  deducteePan: z.string().optional(),
+  taxableValue: z.number().nonnegative(),
+  tdsAmount: z.number().nonnegative(),
+  rate: z.number().nonnegative(),
+  ledgerName: z.string().min(1),
 });
 
 const schema = z.object({
@@ -38,6 +57,10 @@ const schema = z.object({
     items: z.array(itemSchema).max(100).optional(),
     itemLedger: z.string().max(200).optional(),
     unit: z.string().max(40).optional(),
+    taxBreakups: z.array(taxBreakupSchema).optional(),
+    tdsBreakups: z.array(tdsBreakupSchema).optional(),
+    partyGstin: z.string().max(15).optional(),
+    placeOfSupply: z.string().max(50).optional(),
   }),
 });
 
@@ -55,52 +78,23 @@ export async function POST(req: Request) {
     );
   }
 
-  const { lines, items, itemLedger, voucherKind } = parsed.data.payload;
+  const { lines, items, voucherKind } = parsed.data.payload;
 
-  // Item invoices are Purchase/Sales only and need an accounting ledger.
-  if (items && items.length > 0) {
-    if (voucherKind !== "Purchase" && voucherKind !== "Sales") {
-      return NextResponse.json(
-        { error: "Item invoices are only for Purchase or Sales." },
-        { status: 400 }
-      );
-    }
-    if (!itemLedger || !itemLedger.trim()) {
-      return NextResponse.json(
-        { error: "Item invoices need a purchase/sales ledger." },
-        { status: 400 }
-      );
-    }
-  }
-
-  // Double-entry must balance. Items are debited on Purchase, credited on Sales.
-  const itemsTotal = (items ?? []).reduce((s, i) => s + i.amount, 0);
-  const dr =
-    lines.filter((l) => l.drCr === "dr").reduce((s, l) => s + l.amount, 0) +
-    (voucherKind === "Purchase" ? itemsTotal : 0);
-  const cr =
-    lines.filter((l) => l.drCr === "cr").reduce((s, l) => s + l.amount, 0) +
-    (voucherKind === "Sales" ? itemsTotal : 0);
-  if (Math.round((dr - cr) * 100) !== 0) {
-    return NextResponse.json(
-      { error: `Debit (${dr}) and credit (${cr}) must be equal` },
-      { status: 400 }
-    );
-  }
-
-  const res = await createVoucherCommand(
-    tenant.orgId,
-    tenant.userId,
+  // Post directly into the book (the engine re-validates balance + ledgers exist).
+  const res = await postVoucher(
+    { orgId: tenant.orgId },
     parsed.data.companyGuid,
     parsed.data.payload
   );
   if (!res.ok) {
     return NextResponse.json({ error: res.error }, { status: 400 });
   }
+
+  const dr = lines.filter((l) => l.drCr === "dr").reduce((s, l) => s + l.amount, 0);
   await writeAudit(
     tenant,
     "voucher.create",
-    `${parsed.data.payload.voucherKind} on ${parsed.data.payload.date} — ₹${dr}`
+    `${voucherKind} ${res.voucherNumber} on ${parsed.data.payload.date} — ₹${dr}`
   );
-  return NextResponse.json({ ok: true, commandId: res.commandId });
+  return NextResponse.json({ ok: true, voucherNumber: res.voucherNumber });
 }

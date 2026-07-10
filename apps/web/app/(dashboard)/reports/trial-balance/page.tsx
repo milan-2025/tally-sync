@@ -1,9 +1,11 @@
 import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
+import { getReportContext } from "@/lib/repo/financial-years";
 import { trialBalance } from "@/lib/repo/statements";
 import { formatCurrency } from "@/lib/utils";
 import { ReportShell } from "@/components/reports/report-shell";
+import { FyFilter } from "@/components/reports/fy-filter";
 import { Card } from "@/components/ui/card";
 import {
   Table,
@@ -16,19 +18,32 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function TrialBalancePage() {
+export default async function TrialBalancePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ fy?: string }>;
+}) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
   const active = await getActiveCompany(tenant.orgId);
-  const data = active
-    ? await trialBalance(tenant.orgId, active.companyGuid)
+  const sp = await searchParams;
+  const ctx = active
+    ? await getReportContext(tenant.orgId, active.companyGuid, sp.fy)
+    : null;
+  const data = active && ctx
+    ? await trialBalance(tenant.orgId, active.companyGuid, ctx.selected.end)
     : { rows: [], totalDr: 0, totalCr: 0 };
 
   return (
     <ReportShell
       title="Trial Balance"
-      subtitle={active ? active.companyName : "No active company"}
+      subtitle={active ? `${active.companyName}${ctx ? ` · FY ${ctx.selected.label}` : ""}` : "No active company"}
     >
+      {ctx && (
+        <div className="mb-4 flex justify-end">
+          <FyFilter periods={ctx.periods.map((p) => p.label)} current={ctx.selected.label} />
+        </div>
+      )}
       <Card className="p-0 overflow-hidden">
         <div className="overflow-x-auto">
           <Table>

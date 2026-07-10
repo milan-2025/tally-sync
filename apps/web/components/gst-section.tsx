@@ -43,6 +43,15 @@ export function GstSection({
             ))}
           </select>
         </div>
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-muted-foreground">Default HSN/SAC</label>
+          <input
+            className={`${inputCls} w-28`}
+            placeholder="e.g. 8471"
+            value={value.hsnCode || ""}
+            onChange={(e) => set({ hsnCode: e.target.value })}
+          />
+        </div>
         {value.rate > 0 && (
           <label className="flex items-center gap-2 self-end pb-2 text-sm">
             <input

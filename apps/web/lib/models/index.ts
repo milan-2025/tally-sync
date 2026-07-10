@@ -57,41 +57,11 @@ export const User: Model<UserDoc> =
   model<UserDoc>("User", UserSchema, "users");
 
 // ---------------------------------------------------------------------------
-// Device (Phase 1 stores the dev token hash; Phase 2 adds pairing)
-// ---------------------------------------------------------------------------
-export interface DeviceDoc {
-  _id: mongoose.Types.ObjectId;
-  orgId: mongoose.Types.ObjectId;
-  deviceTokenHash: string;
-  label: string;
-  lastSeenAt: Date | null;
-  revokedAt: Date | null;
-  /** Set when the dashboard requests a full resync; the connector acts on it once. */
-  resyncRequestedAt: Date | null;
-  createdAt: Date;
-}
-
-const DeviceSchema = new Schema<DeviceDoc>({
-  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, index: true },
-  deviceTokenHash: { type: String, required: true, unique: true },
-  label: { type: String, default: "Connector" },
-  lastSeenAt: { type: Date, default: null },
-  revokedAt: { type: Date, default: null },
-  resyncRequestedAt: { type: Date, default: null },
-  createdAt: { type: Date, default: Date.now },
-});
-
-export const Device: Model<DeviceDoc> =
-  (models.Device as Model<DeviceDoc>) ||
-  model<DeviceDoc>("Device", DeviceSchema, "devices");
-
-// ---------------------------------------------------------------------------
-// TallyCompany
+// TallyCompany — a "book" the app owns (app-created or imported from Tally).
 // ---------------------------------------------------------------------------
 export interface TallyCompanyDoc {
   _id: mongoose.Types.ObjectId;
   orgId: mongoose.Types.ObjectId;
-  deviceId?: mongoose.Types.ObjectId;
   companyGuid: string;
   companyName: string;
   isActive: boolean;
@@ -100,7 +70,6 @@ export interface TallyCompanyDoc {
 
 const TallyCompanySchema = new Schema<TallyCompanyDoc>({
   orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
-  deviceId: { type: Schema.Types.ObjectId, ref: "Device" },
   companyGuid: { type: String, required: true },
   companyName: { type: String, required: true },
   isActive: { type: Boolean, default: true },
@@ -111,34 +80,6 @@ TallyCompanySchema.index({ orgId: 1, companyGuid: 1 }, { unique: true });
 export const TallyCompany: Model<TallyCompanyDoc> =
   (models.TallyCompany as Model<TallyCompanyDoc>) ||
   model<TallyCompanyDoc>("TallyCompany", TallyCompanySchema, "tallyCompanies");
-
-// ---------------------------------------------------------------------------
-// PairingCode — one-time, short-TTL code that links a connector to an org.
-// ---------------------------------------------------------------------------
-export interface PairingCodeDoc {
-  _id: mongoose.Types.ObjectId;
-  orgId: mongoose.Types.ObjectId;
-  code: string;
-  expiresAt: Date;
-  redeemedAt: Date | null;
-  redeemedDeviceId: mongoose.Types.ObjectId | null;
-  createdAt: Date;
-}
-
-const PairingCodeSchema = new Schema<PairingCodeDoc>({
-  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, index: true },
-  code: { type: String, required: true, unique: true },
-  expiresAt: { type: Date, required: true },
-  redeemedAt: { type: Date, default: null },
-  redeemedDeviceId: { type: Schema.Types.ObjectId, ref: "Device", default: null },
-  createdAt: { type: Date, default: Date.now },
-});
-// TTL index: Mongo auto-purges the doc once expiresAt passes.
-PairingCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
-
-export const PairingCode: Model<PairingCodeDoc> =
-  (models.PairingCode as Model<PairingCodeDoc>) ||
-  model<PairingCodeDoc>("PairingCode", PairingCodeSchema, "pairingCodes");
 
 // ---------------------------------------------------------------------------
 // Ledger
@@ -205,6 +146,7 @@ export interface TaxBreakupDoc {
   igstAmount: number;
   cgstAmount: number;
   sgstAmount: number;
+  hsnCode?: string;
 }
 
 export interface TdsBreakupDoc {
@@ -214,6 +156,14 @@ export interface TdsBreakupDoc {
   tdsAmount: number;
   rate: number;
   ledgerName: string;
+}
+
+export interface VoucherItemDoc {
+  stockItem: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+  hsnCode?: string;
 }
 
 export interface VoucherDoc {
@@ -229,8 +179,13 @@ export interface VoucherDoc {
   narration: string;
   alterId: number;
   entries: VoucherEntryDoc[];
+  items?: VoucherItemDoc[];
+  itemLedger?: string;
+  unit?: string;
   taxBreakups?: TaxBreakupDoc[];
   tdsBreakups?: TdsBreakupDoc[];
+  partyGstin?: string;
+  placeOfSupply?: string;
   updatedAt: Date;
 }
 
@@ -266,14 +221,22 @@ const VoucherSchema = new Schema<VoucherDoc>({
     }],
     default: [],
   },
+  items: {
+    type: [{ stockItem: String, quantity: Number, rate: Number, amount: Number, hsnCode: String, _id: false }],
+    default: [],
+  },
+  itemLedger: { type: String, default: "" },
+  unit: { type: String, default: "" },
   taxBreakups: {
-    type: [{ taxRate: Number, taxableValue: Number, igstAmount: Number, cgstAmount: Number, sgstAmount: Number, _id: false }],
+    type: [{ taxRate: Number, taxableValue: Number, igstAmount: Number, cgstAmount: Number, sgstAmount: Number, hsnCode: String, _id: false }],
     default: [],
   },
   tdsBreakups: {
     type: [{ sectionCode: String, deducteePan: String, taxableValue: Number, tdsAmount: Number, rate: Number, ledgerName: String, _id: false }],
     default: [],
   },
+  partyGstin: { type: String, default: "" },
+  placeOfSupply: { type: String, default: "" },
   updatedAt: { type: Date, default: Date.now },
 });
 VoucherSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });
@@ -284,29 +247,73 @@ export const Voucher: Model<VoucherDoc> =
   model<VoucherDoc>("Voucher", VoucherSchema, "vouchers");
 
 // ---------------------------------------------------------------------------
-// SyncState
+// Unit
 // ---------------------------------------------------------------------------
-export interface SyncStateDoc {
+export interface UnitDoc {
   _id: mongoose.Types.ObjectId;
   orgId: mongoose.Types.ObjectId;
   companyGuid: string;
-  entityType: string;
-  lastAlterId: number;
-  lastSyncedAt: Date;
+  tallyGuid: string;
+  name: string;
+  formalName: string;
+  alterId: number;
+  updatedAt: Date;
 }
 
-const SyncStateSchema = new Schema<SyncStateDoc>({
+const UnitSchema = new Schema<UnitDoc>({
   orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
   companyGuid: { type: String, required: true },
-  entityType: { type: String, required: true },
-  lastAlterId: { type: Number, default: 0 },
-  lastSyncedAt: { type: Date, default: Date.now },
+  tallyGuid: { type: String, required: true },
+  name: { type: String, required: true },
+  formalName: { type: String, default: "" },
+  alterId: { type: Number, default: 0 },
+  updatedAt: { type: Date, default: Date.now },
 });
-SyncStateSchema.index({ orgId: 1, companyGuid: 1, entityType: 1 }, { unique: true });
+UnitSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });
 
-export const SyncState: Model<SyncStateDoc> =
-  (models.SyncState as Model<SyncStateDoc>) ||
-  model<SyncStateDoc>("SyncState", SyncStateSchema, "syncState");
+export const Unit: Model<UnitDoc> =
+  (models.Unit as Model<UnitDoc>) ||
+  model<UnitDoc>("Unit", UnitSchema, "units");
+
+// ---------------------------------------------------------------------------
+// StockItem
+// ---------------------------------------------------------------------------
+export interface StockItemDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  companyGuid: string;
+  tallyGuid: string;
+  name: string;
+  parent: string;
+  unit: string;
+  openingBalance: number;
+  openingRate: number;
+  openingValue: number;
+  alterId: number;
+  hsnCode?: string;
+  updatedAt: Date;
+}
+
+const StockItemSchema = new Schema<StockItemDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  companyGuid: { type: String, required: true },
+  tallyGuid: { type: String, required: true },
+  name: { type: String, required: true },
+  parent: { type: String, default: "" },
+  unit: { type: String, default: "" },
+  openingBalance: { type: Number, default: 0 },
+  openingRate: { type: Number, default: 0 },
+  openingValue: { type: Number, default: 0 },
+  alterId: { type: Number, default: 0 },
+  hsnCode: { type: String, default: "" },
+  updatedAt: { type: Date, default: Date.now },
+});
+StockItemSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });
+StockItemSchema.index({ orgId: 1, companyGuid: 1, name: 1 });
+
+export const StockItem: Model<StockItemDoc> =
+  (models.StockItem as Model<StockItemDoc>) ||
+  model<StockItemDoc>("StockItem", StockItemSchema, "stockItems");
 
 // ---------------------------------------------------------------------------
 // TallyGroup — the account-group hierarchy, used to classify ledgers by nature.
@@ -370,50 +377,55 @@ export const AuditLog: Model<AuditLogDoc> =
   model<AuditLogDoc>("AuditLog", AuditLogSchema, "auditLogs");
 
 // ---------------------------------------------------------------------------
-// WriteCommand — queued write the connector applies into Tally (Phase A).
-// Tally stays the source of truth; this is just the outbound command queue.
+// Counter — atomic per-book, per-key sequence for app-assigned voucher numbers.
+// The app assigns voucher numbers; `key` is scoped by voucher type + FY label.
 // ---------------------------------------------------------------------------
-export interface WriteCommandDoc {
+export interface CounterDoc {
   _id: mongoose.Types.ObjectId;
   orgId: mongoose.Types.ObjectId;
   companyGuid: string;
-  companyName: string;
-  commandId: string; // client-generated idempotency key (unique per org)
-  kind: string; // "voucher.create"
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  payload: any; // normalized WriteVoucherPayload; connector builds the XML
-  status: "pending" | "applied" | "failed" | "canceled";
-  attempts: number;
-  lastError: string | null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  tallyResult: any | null;
-  createdBy: mongoose.Types.ObjectId;
-  createdAt: Date;
-  appliedAt: Date | null;
+  key: string; // e.g. voucher type "Payment"
+  seq: number;
 }
 
-const WriteCommandSchema = new Schema<WriteCommandDoc>({
+const CounterSchema = new Schema<CounterDoc>({
   orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
   companyGuid: { type: String, required: true },
-  companyName: { type: String, default: "" },
-  commandId: { type: String, required: true },
-  kind: { type: String, required: true },
-  payload: { type: Schema.Types.Mixed, required: true },
-  status: {
-    type: String,
-    enum: ["pending", "applied", "failed", "canceled"],
-    default: "pending",
-  },
-  attempts: { type: Number, default: 0 },
-  lastError: { type: String, default: null },
-  tallyResult: { type: Schema.Types.Mixed, default: null },
-  createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
-  createdAt: { type: Date, default: Date.now },
-  appliedAt: { type: Date, default: null },
+  key: { type: String, required: true },
+  seq: { type: Number, default: 0 },
 });
-WriteCommandSchema.index({ orgId: 1, commandId: 1 }, { unique: true });
-WriteCommandSchema.index({ orgId: 1, status: 1, createdAt: 1 });
+CounterSchema.index({ orgId: 1, companyGuid: 1, key: 1 }, { unique: true });
 
-export const WriteCommand: Model<WriteCommandDoc> =
-  (models.WriteCommand as Model<WriteCommandDoc>) ||
-  model<WriteCommandDoc>("WriteCommand", WriteCommandSchema, "writeCommands");
+export const Counter: Model<CounterDoc> =
+  (models.Counter as Model<CounterDoc>) ||
+  model<CounterDoc>("Counter", CounterSchema, "counters");
+
+// ---------------------------------------------------------------------------
+// FinancialYear — accounting period per book (STANDALONE, Phase 3). Scopes
+// voucher numbering and gates posting (a closed year rejects new vouchers).
+// ---------------------------------------------------------------------------
+export interface FinancialYearDoc {
+  _id: mongoose.Types.ObjectId;
+  orgId: mongoose.Types.ObjectId;
+  companyGuid: string;
+  label: string; // e.g. "2025-26"
+  startDate: Date;
+  endDate: Date;
+  status: "open" | "closed";
+  createdAt: Date;
+}
+
+const FinancialYearSchema = new Schema<FinancialYearDoc>({
+  orgId: { type: Schema.Types.ObjectId, ref: "Organization", required: true },
+  companyGuid: { type: String, required: true },
+  label: { type: String, required: true },
+  startDate: { type: Date, required: true },
+  endDate: { type: Date, required: true },
+  status: { type: String, enum: ["open", "closed"], default: "open" },
+  createdAt: { type: Date, default: Date.now },
+});
+FinancialYearSchema.index({ orgId: 1, companyGuid: 1, label: 1 }, { unique: true });
+
+export const FinancialYear: Model<FinancialYearDoc> =
+  (models.FinancialYear as Model<FinancialYearDoc>) ||
+  model<FinancialYearDoc>("FinancialYear", FinancialYearSchema, "financialYears");

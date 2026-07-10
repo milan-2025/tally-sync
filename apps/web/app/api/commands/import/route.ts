@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCapability } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
-import { createVoucherCommand } from "@/lib/repo/commands";
+import { postVoucher } from "@/lib/repo/postings";
 import { writeAudit } from "@/lib/repo/audit";
 
 export const runtime = "nodejs";
@@ -83,28 +83,20 @@ export async function POST(req: Request) {
     });
   }
 
-  let queued = 0;
+  let posted = 0;
   for (const payload of payloads) {
-    const res = await createVoucherCommand(
-      tenant.orgId,
-      tenant.userId,
-      active.companyGuid,
-      payload
-    );
+    const res = await postVoucher({ orgId: tenant.orgId }, active.companyGuid, payload);
     if (!res.ok) {
-      return NextResponse.json(
-        { error: res.error, queued },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: res.error, posted }, { status: 400 });
     }
-    queued++;
+    posted++;
   }
 
   await writeAudit(
     tenant,
     "voucher.import",
-    `Imported ${queued} voucher(s) into ${active.companyName}`
+    `Imported ${posted} voucher(s) into ${active.companyName}`
   );
 
-  return NextResponse.json({ success: true, count: queued });
+  return NextResponse.json({ success: true, count: posted });
 }

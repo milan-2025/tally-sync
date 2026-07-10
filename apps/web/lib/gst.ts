@@ -10,6 +10,7 @@ export interface GstConfig {
   cgst: string; // ledger names
   sgst: string;
   igst: string;
+  hsnCode?: string;
 }
 
 export const GST_RATES = [0, 5, 12, 18, 28];
@@ -20,6 +21,7 @@ export const DEFAULT_GST: GstConfig = {
   cgst: "CGST",
   sgst: "SGST",
   igst: "IGST",
+  hsnCode: "",
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;

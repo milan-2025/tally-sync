@@ -23,7 +23,6 @@ export async function submitReconciliation(
   try {
     const { matched } = await submitReconciliationRepo(
       tenant.orgId,
-      tenant.userId,
       company.companyGuid,
       bankLedgerName,
       reconciliations

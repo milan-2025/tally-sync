@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Trash2, Loader2, CheckCircle2, XCircle, Clock } from "lucide-react";
-import type { WriteVoucherPayload } from "@tally-sync/shared";
-import type { CommandView } from "@/lib/repo/commands";
+import { Plus, Trash2, Loader2, CheckCircle2 } from "lucide-react";
+import type { WriteVoucherPayload, LedgerView } from "@tally-sync/shared";
+import type { RecentVoucher } from "@/lib/repo/reports";
 import type { OutstandingView } from "@tally-sync/shared";
-import { cn, formatRelativeTime, formatCurrency } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 import { GstSection } from "@/components/gst-section";
 import { DEFAULT_GST, gstTaxLines } from "@/lib/gst";
 import { ItemLines, EMPTY_ITEM, rowAmount, type ItemRow } from "@/components/item-lines";
@@ -37,15 +37,17 @@ export function PurchaseForm({
   companyName,
   suppliers,
   ledgerNames,
+  ledgers,
   vendorOutstanding,
-  recentCommands,
+  recentVouchers,
 }: {
   companyGuid: string | null;
   companyName: string | null;
   suppliers: string[];
   ledgerNames: string[];
+  ledgers: LedgerView[];
   vendorOutstanding: OutstandingView[];
-  recentCommands: CommandView[];
+  recentVouchers: RecentVoucher[];
 }) {
   const router = useRouter();
   const [mode, setMode] = useState<"invoice" | "return">("invoice");
@@ -109,6 +111,42 @@ export function PurchaseForm({
       drCr: (isReturn ? "dr" : "cr") as "dr" | "cr",
       amount: total,
     };
+    const partyLedger = ledgers.find((l) => l.name === supplier.trim());
+
+    // Compute HSN-grouped tax breakups
+    let taxBreakups: WriteVoucherPayload["taxBreakups"] = undefined;
+    if (gst.rate > 0 && taxable > 0) {
+      if (useItems) {
+        // Group items by HSN code
+        const hsnMap = new Map<string, number>(); // hsn -> taxableAmount
+        for (const r of items) {
+          const h = (r.hsnCode?.trim() || gst.hsnCode?.trim() || "").toUpperCase();
+          hsnMap.set(h, (hsnMap.get(h) || 0) + rowAmount(r));
+        }
+        
+        taxBreakups = Array.from(hsnMap.entries()).map(([hsn, val]) => {
+          const ratio = val / taxable;
+          return {
+            taxRate: gst.rate,
+            taxableValue: val,
+            igstAmount: (taxLines.find((t) => t.ledgerName === (gst.igst.trim() || "IGST"))?.amount || 0) * ratio,
+            cgstAmount: (taxLines.find((t) => t.ledgerName === (gst.cgst.trim() || "CGST"))?.amount || 0) * ratio,
+            sgstAmount: (taxLines.find((t) => t.ledgerName === (gst.sgst.trim() || "SGST"))?.amount || 0) * ratio,
+            hsnCode: hsn,
+          };
+        });
+      } else {
+        taxBreakups = [{
+          taxRate: gst.rate,
+          taxableValue: taxable,
+          igstAmount: taxLines.find((t) => t.ledgerName === (gst.igst.trim() || "IGST"))?.amount || 0,
+          cgstAmount: taxLines.find((t) => t.ledgerName === (gst.cgst.trim() || "CGST"))?.amount || 0,
+          sgstAmount: taxLines.find((t) => t.ledgerName === (gst.sgst.trim() || "SGST"))?.amount || 0,
+          hsnCode: gst.hsnCode?.trim() || "",
+        }];
+      }
+    }
+
     const payload: WriteVoucherPayload = useItems
       ? {
           voucherKind: "Purchase",
@@ -123,6 +161,9 @@ export function PurchaseForm({
           })),
           itemLedger: itemLedger.trim(),
           unit: itemUnit.trim() || "Pcs",
+          taxBreakups,
+          partyGstin: partyLedger?.gstin,
+          placeOfSupply: partyLedger?.state,
         }
       : {
           voucherKind: isReturn ? "Debit Note" : "Purchase",
@@ -137,6 +178,9 @@ export function PurchaseForm({
             ...taxEntries,
             party,
           ],
+          taxBreakups,
+          partyGstin: partyLedger?.gstin,
+          placeOfSupply: partyLedger?.state,
         };
     const res = await fetch("/api/commands/vouchers", {
       method: "POST",
@@ -153,7 +197,7 @@ export function PurchaseForm({
       router.refresh();
     } else {
       const data = await res.json().catch(() => ({}));
-      setError(data.error || "Could not queue the purchase.");
+      setError(data.error || "Could not post the purchase.");
     }
   }
 
@@ -164,8 +208,8 @@ export function PurchaseForm({
           <CardTitle>New purchase</CardTitle>
           <CardDescription>
             {companyName
-              ? `Posts to ${companyName} through the connector. Updates vendor outstanding.`
-              : "No active company — pair and sync a connector first."}
+              ? `Posts directly to ${companyName}. Updates vendor outstanding.`
+              : "No active company — create or import a company first."}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -322,7 +366,7 @@ export function PurchaseForm({
 
           <Button onClick={submit} disabled={!canSubmit}>
             {busy && <Loader2 className="size-4 animate-spin" />}
-            {mode === "invoice" ? "Queue purchase invoice" : "Queue purchase return"}
+            {mode === "invoice" ? "Post purchase invoice" : "Post purchase return"}
           </Button>
         </CardContent>
       </Card>
@@ -359,58 +403,53 @@ export function PurchaseForm({
             <CardTitle className="text-base">Recent purchases</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 p-3">
-            {recentCommands.length === 0 ? (
+            {recentVouchers.length === 0 ? (
               <p className="px-3 py-4 text-center text-sm text-muted-foreground">
-                Nothing queued yet.
+                Nothing posted yet.
               </p>
             ) : (
-              recentCommands.map((c) => {
-                const p = c.payload as WriteVoucherPayload;
-                const amt = (p.lines || [])
-                  .filter((l) => l.drCr === "dr")
-                  .reduce((s, l) => s + l.amount, 0);
-                return (
-                  <div key={c.id} className="rounded-lg border px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium">{p.voucherKind}</span>
-                      <StatusBadge status={c.status} />
+              recentVouchers.map((v) => (
+                <div key={v.id} className="group flex flex-col rounded-lg border px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium">{v.voucherType}</span>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="success" className="gap-1">
+                        <CheckCircle2 className="size-3" /> Posted
+                      </Badge>
+                      <button
+                        onClick={async () => {
+                          if (!confirm(`Are you sure you want to reverse voucher ${v.voucherNumber}? This will create an offsetting journal entry.`)) return;
+                          const res = await fetch(`/api/commands/vouchers/${v.id}/reverse`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ companyGuid }),
+                          });
+                          if (res.ok) {
+                            router.refresh();
+                          } else {
+                            const data = await res.json().catch(() => ({}));
+                            alert(data.error || "Failed to reverse voucher.");
+                          }
+                        }}
+                        className="hidden group-hover:flex text-destructive hover:bg-destructive/10 rounded-md p-1 -mr-1 transition-colors"
+                        title="Reverse voucher"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="16 1 21 5 16 9"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/><polyline points="8 23 3 19 8 15"/></svg>
+                      </button>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between text-xs text-muted-foreground">
-                      <span>
-                        {p.date} · {formatCurrency(amt)}
-                      </span>
-                      <span>{formatRelativeTime(c.createdAt)}</span>
-                    </div>
-                    {c.status === "failed" && c.lastError && (
-                      <p className="mt-1 text-xs text-destructive">{c.lastError}</p>
-                    )}
                   </div>
-                );
-              })
+                  <div className="mt-0.5 flex items-center justify-between text-xs text-muted-foreground">
+                    <span>
+                      {v.date} · {formatCurrency(v.amount)}
+                    </span>
+                    <span>{v.voucherNumber}</span>
+                  </div>
+                </div>
+              ))
             )}
           </CardContent>
         </Card>
       </div>
     </div>
-  );
-}
-
-function StatusBadge({ status }: { status: string }) {
-  if (status === "applied")
-    return (
-      <Badge variant="success" className="gap-1">
-        <CheckCircle2 className="size-3" /> Posted
-      </Badge>
-    );
-  if (status === "failed")
-    return (
-      <Badge variant="destructive" className="gap-1">
-        <XCircle className="size-3" /> Failed
-      </Badge>
-    );
-  return (
-    <Badge variant="secondary" className="gap-1">
-      <Clock className="size-3" /> Pending
-    </Badge>
   );
 }

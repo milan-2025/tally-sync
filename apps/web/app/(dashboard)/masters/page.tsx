@@ -2,9 +2,11 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { can } from "@/lib/permissions";
 import { getActiveCompany } from "@/lib/repo/companies";
-import { listRecentCommands } from "@/lib/repo/commands";
+import { listRecentLedgers } from "@/lib/repo/masters";
 import { listGroupInfo } from "@/lib/repo/groups";
 import { MasterForm } from "@/components/masters/master-form";
+import { InventoryForm } from "@/components/masters/inventory-form";
+import { listUnits } from "@/lib/repo/inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -27,15 +29,20 @@ export default async function MastersPage() {
   if (!can(tenant.role, "post")) redirect("/dashboard");
 
   const active = await getActiveCompany(tenant.orgId);
-  const [recent, groupInfo] = active
+  
+  const [recent, groupInfo, unitsData] = active
     ? await Promise.all([
-        listRecentCommands(tenant.orgId, active.companyGuid, "ledger.create"),
+        listRecentLedgers(tenant.orgId, active.companyGuid),
         listGroupInfo(tenant.orgId, active.companyGuid),
+        listUnits(tenant.orgId, active.companyGuid),
       ])
-    : [[], { names: [], nominal: [] }];
+    : [[], { names: [], nominal: [] }, []];
+    
   const groups = Array.from(
     new Set([...STANDARD_GROUPS, ...groupInfo.names])
   ).sort();
+  
+  const unitOptions = unitsData.map((u) => u.name);
 
   return (
     <div className="space-y-6">
@@ -43,7 +50,7 @@ export default async function MastersPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Masters</h1>
         <p className="text-sm text-muted-foreground">
           Create customers, suppliers, banks, expense heads and ledgers — they’re
-          created in Tally through the connector.
+          created directly in your books.
         </p>
       </div>
       <MasterForm
@@ -51,8 +58,21 @@ export default async function MastersPage() {
         companyName={active?.companyName ?? null}
         groupOptions={groups}
         nominalGroups={groupInfo.nominal}
-        recentCommands={recent}
+        recentLedgers={recent}
       />
+      <div className="pt-6 border-t">
+        <h2 className="text-xl font-semibold tracking-tight mb-4">Inventory</h2>
+        <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
+          <InventoryForm
+            companyGuid={active?.companyGuid ?? null}
+            companyName={active?.companyName ?? null}
+            unitOptions={unitOptions}
+          />
+          <div>
+            {/* Can add recent inventory items here later if needed */}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

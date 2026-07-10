@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, CheckCircle2, XCircle, Clock } from "lucide-react";
+import { Loader2, CheckCircle2 } from "lucide-react";
 import type { MasterKind, WriteLedgerPayload } from "@tally-sync/shared";
-import type { CommandView } from "@/lib/repo/commands";
-import { formatRelativeTime } from "@/lib/utils";
+import type { RecentLedger } from "@/lib/repo/masters";
+import { formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -56,14 +56,14 @@ export function MasterForm({
   companyName,
   groupOptions,
   nominalGroups,
-  recentCommands,
+  recentLedgers,
 }: {
   companyGuid: string | null;
   companyName: string | null;
   groupOptions: string[];
-  /** Groups (incl. custom sub-groups) that are nominal/P&L — from synced groups. */
+  /** Groups (incl. custom sub-groups) that are nominal/P&L. */
   nominalGroups: string[];
-  recentCommands: CommandView[];
+  recentLedgers: RecentLedger[];
 }) {
   const router = useRouter();
   const [kind, setKind] = useState<MasterKind>("customer");
@@ -72,6 +72,8 @@ export function MasterForm({
   const [openingAmount, setOpeningAmount] = useState("");
   const [openingDrCr, setOpeningDrCr] = useState<"dr" | "cr">("dr");
   const [pan, setPan] = useState("");
+  const [gstin, setGstin] = useState("");
+  const [state, setState] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -105,6 +107,8 @@ export function MasterForm({
       billwise: preset.billwise,
       openingBalance,
       pan: pan.trim() || undefined,
+      gstin: gstin.trim() || undefined,
+      state: state.trim() || undefined,
     };
     const res = await fetch("/api/commands/ledgers", {
       method: "POST",
@@ -117,10 +121,12 @@ export function MasterForm({
       setGroup("");
       setOpeningAmount("");
       setPan("");
+      setGstin("");
+      setState("");
       router.refresh();
     } else {
       const data = await res.json().catch(() => ({}));
-      setError(data.error || "Could not queue the master.");
+      setError(data.error || "Could not create the master.");
     }
   }
 
@@ -131,8 +137,8 @@ export function MasterForm({
           <CardTitle>New master</CardTitle>
           <CardDescription>
             {companyName
-              ? `Created in ${companyName} when the connector is online.`
-              : "No active company — pair and sync a connector first."}
+              ? `Created directly in ${companyName}.`
+              : "No active company — create or import a company first."}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -231,6 +237,28 @@ export function MasterForm({
             )}
           </div>
 
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">GSTIN <span className="text-muted-foreground font-normal">(optional)</span></label>
+              <input
+                className={inputCls}
+                placeholder="22AAAAA0000A1Z5"
+                value={gstin}
+                onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                maxLength={15}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">State / Place of Supply <span className="text-muted-foreground font-normal">(optional)</span></label>
+              <input
+                className={inputCls}
+                placeholder="e.g. Maharashtra"
+                value={state}
+                onChange={(e) => setState(e.target.value)}
+              />
+            </div>
+          </div>
+
           {error && <p className="text-sm text-destructive">{error}</p>}
 
           <Button onClick={submit} disabled={!canSubmit}>
@@ -243,55 +271,53 @@ export function MasterForm({
       <Card className="h-fit">
         <CardHeader>
           <CardTitle className="text-base">Recent masters</CardTitle>
-          <CardDescription>Status of masters you created.</CardDescription>
+          <CardDescription>Ledgers created in your books.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2 p-3">
-          {recentCommands.length === 0 ? (
+          {recentLedgers.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
               Nothing created yet.
             </p>
           ) : (
-            recentCommands.map((c) => {
-              const p = c.payload as WriteLedgerPayload;
-              return (
-                <div key={c.id} className="rounded-lg border px-3 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium">{p.name}</span>
-                    <StatusBadge status={c.status} />
+            recentLedgers.map((l) => (
+              <div key={l.id} className="group flex flex-col rounded-lg border px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-medium">{l.name}</span>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="success" className="gap-1">
+                      <CheckCircle2 className="size-3" /> Created
+                    </Badge>
+                    <button
+                      onClick={async () => {
+                        if (!confirm(`Are you sure you want to delete "${l.name}"?`)) return;
+                        const res = await fetch(`/api/commands/ledgers/${l.id}?companyGuid=${companyGuid}`, {
+                          method: "DELETE",
+                        });
+                        if (res.ok) {
+                          router.refresh();
+                        } else {
+                          const data = await res.json().catch(() => ({}));
+                          alert(data.error || "Failed to delete ledger.");
+                        }
+                      }}
+                      className="hidden group-hover:flex text-destructive hover:bg-destructive/10 rounded-md p-1 -mr-1 transition-colors"
+                      title="Delete ledger"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
+                    </button>
                   </div>
-                  <div className="mt-0.5 flex items-center justify-between text-xs text-muted-foreground">
-                    <span className="truncate">{p.parent}</span>
-                    <span>{formatRelativeTime(c.createdAt)}</span>
-                  </div>
-                  {c.status === "failed" && c.lastError && (
-                    <p className="mt-1 text-xs text-destructive">{c.lastError}</p>
+                </div>
+                <div className="mt-0.5 flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="truncate">{l.parent}</span>
+                  {l.openingBalance !== 0 && (
+                    <span>{formatCurrency(Math.abs(l.openingBalance))}</span>
                   )}
                 </div>
-              );
-            })
+              </div>
+            ))
           )}
         </CardContent>
       </Card>
     </div>
-  );
-}
-
-function StatusBadge({ status }: { status: string }) {
-  if (status === "applied")
-    return (
-      <Badge variant="success" className="gap-1">
-        <CheckCircle2 className="size-3" /> Created
-      </Badge>
-    );
-  if (status === "failed")
-    return (
-      <Badge variant="destructive" className="gap-1">
-        <XCircle className="size-3" /> Failed
-      </Badge>
-    );
-  return (
-    <Badge variant="secondary" className="gap-1">
-      <Clock className="size-3" /> Pending
-    </Badge>
   );
 }

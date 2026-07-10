@@ -1,9 +1,8 @@
 import mongoose from "mongoose";
-import type { WriteVoucherPayload, VoucherKind } from "@tally-sync/shared";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Ledger, Voucher } from "@/lib/models";
 import { BankStatementRow } from "@/lib/models/bank-statement";
-import { alterVoucherCommand } from "@/lib/repo/commands";
+import { computeBalanceMap } from "@/lib/repo/postings";
 
 /**
  * Tenant-scoped data access for the Banking module (statement import + bank
@@ -27,17 +26,20 @@ export async function listBankLedgers(
   companyGuid: string
 ): Promise<BankLedgerView[]> {
   await connectToDatabase();
-  const docs = await Ledger.find({
-    orgId: oid(tenantId),
-    companyGuid,
-    parent: { $regex: /Bank/i },
-  })
-    .sort({ name: 1 })
-    .lean();
+  const [docs, balMap] = await Promise.all([
+    Ledger.find({
+      orgId: oid(tenantId),
+      companyGuid,
+      parent: { $regex: /Bank/i },
+    })
+      .sort({ name: 1 })
+      .lean(),
+    computeBalanceMap(tenantId, companyGuid),
+  ]);
   return docs.map((l) => ({
     name: l.name,
     parent: l.parent,
-    closingBalance: l.closingBalance,
+    closingBalance: balMap.get(l.name) ?? 0,
   }));
 }
 
@@ -176,7 +178,6 @@ export async function insertBankStatementRows(
  */
 export async function submitReconciliation(
   tenantId: string,
-  userId: string,
   companyGuid: string,
   bankLedgerName: string,
   reconciliations: { statementId: string; voucherId: string; bankersDate: string }[]
@@ -202,6 +203,7 @@ export async function submitReconciliation(
     );
     if (stmtUpdate.matchedCount === 0) continue;
 
+    // Standalone: stamp the bankers' date directly onto the voucher's bank line.
     const updatedLines = voucher.entries.map((entry) => {
       if (entry.ledgerName === bankLedgerName) {
         let allocs =
@@ -222,21 +224,10 @@ export async function submitReconciliation(
       return entry;
     });
 
-    const payload: WriteVoucherPayload = {
-      voucherKind: voucher.voucherType as VoucherKind,
-      tallyGuid: voucher.tallyGuid,
-      voucherNumber: voucher.voucherNumber,
-      date: voucher.date.toISOString().slice(0, 10),
-      narration: voucher.narration,
-      lines: updatedLines.map((l) => ({
-        ledgerName: l.ledgerName,
-        drCr: l.amount > 0 ? ("dr" as const) : ("cr" as const),
-        amount: Math.abs(l.amount),
-        bankAllocations: l.bankAllocations,
-      })),
-    };
-
-    await alterVoucherCommand(tenantId, userId, companyGuid, payload);
+    await Voucher.updateOne(
+      { _id: voucher._id, orgId, companyGuid },
+      { $set: { entries: updatedLines } }
+    );
     matched += 1;
   }
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCapability } from "@/lib/tenant";
-import { createLedgerCommand } from "@/lib/repo/commands";
+import { createLedger } from "@/lib/repo/masters";
 import { writeAudit } from "@/lib/repo/audit";
 
 export const runtime = "nodejs";
@@ -14,10 +14,13 @@ const schema = z.object({
     parent: z.string().min(1).max(100),
     billwise: z.boolean().optional(),
     openingBalance: z.number().finite().optional(),
+    pan: z.string().max(20).optional(),
+    gstin: z.string().max(15).optional(),
+    state: z.string().max(50).optional(),
   }),
 });
 
-/** Dashboard enqueues a master (ledger) for the connector to create in Tally. */
+/** Create a ledger (master) directly in the book. Standalone — no connector. */
 export async function POST(req: Request) {
   const gate = await requireCapability("post");
   if (gate.error) return gate.error;
@@ -31,9 +34,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const res = await createLedgerCommand(
+  const res = await createLedger(
     tenant.orgId,
-    tenant.userId,
     parsed.data.companyGuid,
     parsed.data.payload
   );
@@ -45,5 +47,5 @@ export async function POST(req: Request) {
     "master.create",
     `${parsed.data.payload.masterKind}: ${parsed.data.payload.name} (${parsed.data.payload.parent})`
   );
-  return NextResponse.json({ ok: true, commandId: res.commandId });
+  return NextResponse.json({ ok: true, ledgerId: res.ledgerId });
 }

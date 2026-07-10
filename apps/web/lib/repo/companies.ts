@@ -1,9 +1,8 @@
 import mongoose from "mongoose";
-import type { CompanyDTO } from "@tally-sync/shared";
 import { connectToDatabase } from "@/lib/mongodb";
 import { TallyCompany } from "@/lib/models";
 
-/** Tenant-scoped Tally-company registry + active-company selection. */
+/** Tenant-scoped company (book) registry + active-company selection. */
 
 function oid(id: string) {
   return new mongoose.Types.ObjectId(id);
@@ -14,56 +13,6 @@ export interface CompanyView {
   companyName: string;
   isActive: boolean;
   updatedAt: string;
-}
-
-/**
- * Record the companies a connector reports. New companies are inserted; the
- * `isActive` flag on existing docs is left untouched (it's user-controlled). If
- * the org has no active company afterwards, the first reported one is activated
- * so sync works out of the box.
- */
-export async function reportCompanies(
-  tenantId: string,
-  deviceId: string | null,
-  companies: CompanyDTO[]
-): Promise<{ activeCompanyGuid: string | null }> {
-  await connectToDatabase();
-  const orgId = oid(tenantId);
-  const now = new Date();
-
-  if (companies.length > 0) {
-    await TallyCompany.bulkWrite(
-      companies.map((c) => ({
-        updateOne: {
-          filter: { orgId, companyGuid: c.guid },
-          update: {
-            $set: {
-              companyName: c.name,
-              updatedAt: now,
-              ...(deviceId ? { deviceId: oid(deviceId) } : {}),
-            },
-            $setOnInsert: { orgId, companyGuid: c.guid, isActive: false },
-          },
-          upsert: true,
-        },
-      })),
-      { ordered: false }
-    );
-  }
-
-  let active = await TallyCompany.findOne({ orgId, isActive: true }).lean();
-  if (!active && companies.length > 0) {
-    await TallyCompany.updateOne(
-      { orgId, companyGuid: companies[0].guid },
-      { $set: { isActive: true } }
-    );
-    active = await TallyCompany.findOne({
-      orgId,
-      companyGuid: companies[0].guid,
-    }).lean();
-  }
-
-  return { activeCompanyGuid: active?.companyGuid ?? null };
 }
 
 export async function listCompanies(tenantId: string): Promise<CompanyView[]> {

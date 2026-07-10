@@ -55,6 +55,7 @@ export interface TaxBreakup {
   igstAmount: number;
   cgstAmount: number;
   sgstAmount: number;
+  hsnCode?: string;
 }
 
 /** TDS Tax Breakup for a voucher */
@@ -121,6 +122,8 @@ export interface LedgerView {
   closingBalance: number;
   openingBalance: number;
   updatedAt: string;
+  gstin?: string;
+  state?: string;
 }
 
 /** Shape returned by the outstandings read API. */
@@ -199,6 +202,7 @@ export interface VoucherItemInput {
   quantity: number;
   rate: number;
   amount: number; // quantity * rate (taxable value, always positive)
+  hsnCode?: string;
 }
 
 /** Normalized voucher the app queues; the connector turns this into Tally XML. */
@@ -219,6 +223,9 @@ export interface WriteVoucherPayload {
   itemLedger?: string; // accounting ledger for the goods (Purchase/Sales A/c)
   unit?: string; // unit of measure for the items (e.g. "Pcs")
   tdsBreakups?: TdsBreakup[];
+  taxBreakups?: TaxBreakup[];
+  partyGstin?: string;
+  placeOfSupply?: string;
 }
 
 /** Which kind of master a ledger-create represents (drives the Tally group). */
@@ -232,6 +239,8 @@ export interface WriteLedgerPayload {
   billwise?: boolean;
   openingBalance?: number; // signed: > 0 Dr, < 0 Cr; omitted/0 = none
   pan?: string;
+  gstin?: string;
+  state?: string;
 }
 
 export type WriteCommandKind = "voucher.create" | "voucher.alter" | "ledger.create";

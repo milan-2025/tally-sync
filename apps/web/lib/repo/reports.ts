@@ -5,8 +5,9 @@ import type {
   OverviewSummary,
 } from "@tally-sync/shared";
 import { connectToDatabase } from "@/lib/mongodb";
-import { Ledger, Voucher, SyncState } from "@/lib/models";
+import { Ledger, Voucher } from "@/lib/models";
 import { loadGroupClassifier } from "@/lib/repo/groups";
+import { computeBalanceMap, computeLedgerBalance } from "@/lib/repo/postings";
 
 /**
  * Tenant-scoped READ access. Every function injects `orgId` into its query.
@@ -36,7 +37,7 @@ export async function listLedgers(
   if (opts.search && opts.search.trim()) {
     filter.name = { $regex: escapeRegex(opts.search.trim()), $options: "i" };
   }
-  const [docs, total] = await Promise.all([
+  const [docs, total, balMap] = await Promise.all([
     Ledger.find(filter)
       .select("tallyGuid name parent closingBalance openingBalance updatedAt")
       .sort({ name: 1 })
@@ -44,9 +45,13 @@ export async function listLedgers(
       .limit(opts.limit ?? 500)
       .lean(),
     Ledger.countDocuments(filter),
+    computeBalanceMap(tenantId, companyGuid),
   ]);
 
-  return { data: docs.map(toLedgerView), total };
+  return {
+    data: docs.map((d) => toLedgerView(d, balMap.get(d.name) ?? d.openingBalance)),
+    total,
+  };
 }
 
 /** Names of ledgers of a given nature (e.g. payable = suppliers), sorted. */
@@ -78,7 +83,9 @@ export async function getLedgerByGuid(
     companyGuid,
     tallyGuid,
   }).lean();
-  return doc ? toLedgerView(doc) : null;
+  if (!doc) return null;
+  const balance = await computeLedgerBalance(tenantId, companyGuid, doc.name);
+  return toLedgerView(doc, balance);
 }
 
 /** Vouchers referencing a ledger by party name (drill-down from a ledger). */
@@ -115,6 +122,43 @@ export async function listVouchersForParty(
   };
 }
 
+export interface RecentVoucher {
+  id: string;
+  date: string;
+  voucherType: string;
+  voucherNumber: string;
+  narration: string;
+  amount: number;
+}
+
+/**
+ * Recently posted vouchers for a book (standalone: postings are immediate, so
+ * this replaces the old command-status list). Newest first by insertion order.
+ */
+export async function listRecentVouchers(
+  tenantId: string,
+  companyGuid: string,
+  types?: string[],
+  limit = 25
+): Promise<RecentVoucher[]> {
+  await connectToDatabase();
+  const filter: Record<string, unknown> = { orgId: oid(tenantId), companyGuid };
+  if (types && types.length > 0) filter.voucherType = { $in: types };
+  const docs = await Voucher.find(filter)
+    .select("date voucherType voucherNumber narration amount")
+    .sort({ _id: -1 })
+    .limit(limit)
+    .lean();
+  return docs.map((d) => ({
+    id: d._id.toString(),
+    date: d.date.toISOString().slice(0, 10),
+    voucherType: d.voucherType,
+    voucherNumber: d.voucherNumber,
+    narration: d.narration,
+    amount: d.amount,
+  }));
+}
+
 export async function listOutstandings(
   tenantId: string,
   companyGuid: string,
@@ -124,11 +168,12 @@ export async function listOutstandings(
 ): Promise<{ data: OutstandingView[]; total: number; totalAmount: number }> {
   await connectToDatabase();
   const orgId = oid(tenantId);
-  const [classifier, docs] = await Promise.all([
+  const [classifier, docs, balMap] = await Promise.all([
     loadGroupClassifier(tenantId, companyGuid),
-    Ledger.find({ orgId, companyGuid, closingBalance: { $ne: 0 } })
-      .select("tallyGuid name parent closingBalance updatedAt")
+    Ledger.find({ orgId, companyGuid })
+      .select("tallyGuid name parent updatedAt")
       .lean(),
+    computeBalanceMap(tenantId, companyGuid),
   ]);
 
   const rows = docs
@@ -137,9 +182,10 @@ export async function listOutstandings(
       tallyGuid: d.tallyGuid,
       name: d.name,
       parent: d.parent,
-      amount: d.closingBalance,
+      amount: balMap.get(d.name) ?? 0,
       updatedAt: d.updatedAt.toISOString(),
-    }));
+    }))
+    .filter((r) => Math.round(r.amount * 100) !== 0);
   rows.sort((a, b) => (kind === "receivable" ? b.amount - a.amount : a.amount - b.amount));
   
   const totalAmount = rows.reduce((sum, r) => sum + r.amount, 0);
@@ -169,18 +215,18 @@ export async function getOverview(
     end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   }
 
-  const [classifier, ledgers, periodVouchers, ledgerCount, voucherCount, sync] =
+  const [classifier, ledgers, balMap, periodVouchers, ledgerCount, voucherCount] =
     await Promise.all([
       loadGroupClassifier(tenantId, companyGuid),
       Ledger.find({ orgId, companyGuid })
-        .select("tallyGuid name parent closingBalance updatedAt")
+        .select("tallyGuid name parent updatedAt")
         .lean(),
+      computeBalanceMap(tenantId, companyGuid),
       Voucher.find({ orgId, companyGuid, date: { $gte: start, $lte: end } })
         .select("voucherType amount entries")
         .lean(),
       Ledger.countDocuments({ orgId, companyGuid }),
       Voucher.countDocuments({ orgId, companyGuid }),
-      SyncState.find({ orgId, companyGuid }).sort({ lastSyncedAt: -1 }).limit(1).lean(),
     ]);
 
   // Classify every ledger by nature and accumulate. Balances are Dr-positive.
@@ -193,7 +239,7 @@ export async function getOverview(
   const expenseLedgers = new Set<string>(); // lowercased names, for line-item lookup
   for (const d of ledgers) {
     const nature = classifier.natureOf(d.parent);
-    const cb = d.closingBalance;
+    const cb = balMap.get(d.name) ?? 0;
     switch (nature) {
       case "cash":
         cash += cb;
@@ -264,7 +310,7 @@ export async function getOverview(
     profitLoss: income - expense,
     ledgerCount,
     voucherCount,
-    lastSyncedAt: sync[0]?.lastSyncedAt?.toISOString() ?? null,
+    lastSyncedAt: null,
     topReceivables: receivables.slice(0, 5),
     topPayables: payables
       .map((p) => ({ ...p, amount: Math.abs(p.amount) }))
@@ -274,19 +320,21 @@ export async function getOverview(
 
 // ---------------------------------------------------------------------------
 
-function toLedgerView(d: {
-  tallyGuid: string;
-  name: string;
-  parent: string;
-  closingBalance: number;
-  openingBalance: number;
-  updatedAt: Date;
-}): LedgerView {
+function toLedgerView(
+  d: {
+    tallyGuid: string;
+    name: string;
+    parent: string;
+    openingBalance: number;
+    updatedAt: Date;
+  },
+  closingBalance: number
+): LedgerView {
   return {
     tallyGuid: d.tallyGuid,
     name: d.name,
     parent: d.parent,
-    closingBalance: d.closingBalance,
+    closingBalance,
     openingBalance: d.openingBalance,
     updatedAt: d.updatedAt.toISOString(),
   };

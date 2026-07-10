@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listActiveCompaniesAllOrgs } from "@/lib/repo/companies";
 import { listTeam } from "@/lib/repo/team";
-import { dailyReport } from "@/lib/repo/statements";
+import { dailyReport, exportCompanyData } from "@/lib/repo/statements";
 
 // We want this cron job to run as a serverless edge or standard function on a schedule.
 // For Vercel, maxDuration can be configured if needed.
@@ -104,6 +104,13 @@ export async function GET(req: NextRequest) {
         </div>
       `;
 
+      // Generate Backup JSON
+      const backupData = await exportCompanyData(company.orgId.toString(), company.companyGuid);
+      const backupBuffer = Buffer.from(JSON.stringify(backupData, null, 2), "utf-8");
+      const backupBase64 = backupBuffer.toString("base64");
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const filename = `tallysync-backup-${company.companyName.replace(/[^a-z0-9]/gi, '_').toLowerCase()}-${dateStr}.json`;
+
       // 4. Send email via Brevo REST API
       const res = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
@@ -117,6 +124,12 @@ export async function GET(req: NextRequest) {
           to: recipientList,
           subject: `Daily Report: ${company.companyName}`,
           htmlContent: htmlContent,
+          attachment: [
+            {
+              content: backupBase64,
+              name: filename,
+            }
+          ]
         }),
       });
 
