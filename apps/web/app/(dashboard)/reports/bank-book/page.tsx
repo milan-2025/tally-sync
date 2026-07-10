@@ -1,11 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
-import { bankBook } from "@/lib/repo/statements";
-import { loadGroupClassifier } from "@/lib/repo/groups";
-import { Ledger } from "@/lib/models";
-import mongoose from "mongoose";
-import { connectToDatabase } from "@/lib/mongodb";
+import { bankBook, listBankLedgerNamesByNature } from "@/lib/repo/statements";
 import { ReportShell } from "@/components/reports/report-shell";
 import { BookTable } from "@/components/reports/book-table";
 import { FilterSelect } from "@/components/reports/filter-select";
@@ -32,12 +28,8 @@ export default async function BankBookPage({
     );
   }
   
-  await connectToDatabase();
-  const classifier = await loadGroupClassifier(tenant.orgId, active.companyGuid);
-  const allLedgers = await Ledger.find({ orgId: new mongoose.Types.ObjectId(tenant.orgId), companyGuid: active.companyGuid }).lean();
-  const bankLedgers = allLedgers.filter((l) => classifier.natureOf(l.parent) === "bank");
-  
-  const options = bankLedgers.map(l => ({ value: l.name, label: l.name }));
+  const bankLedgerNames = await listBankLedgerNamesByNature(tenant.orgId, active.companyGuid);
+  const options = bankLedgerNames.map((name) => ({ value: name, label: name }));
 
   const resolvedSearchParams = await searchParams;
   const filterLedger = resolvedSearchParams.bank;

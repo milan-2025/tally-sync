@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { connectToDatabase } from "@/lib/mongodb";
-import { TallyCompany, User } from "@/lib/models";
+import { listActiveCompaniesAllOrgs } from "@/lib/repo/companies";
+import { listTeam } from "@/lib/repo/team";
 import { dailyReport } from "@/lib/repo/statements";
 
 // We want this cron job to run as a serverless edge or standard function on a schedule.
@@ -34,10 +34,8 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    await connectToDatabase();
-
-    // 2. Fetch all active companies
-    const activeCompanies = await TallyCompany.find({ isActive: true }).lean();
+    // 2. Fetch all active companies (system-level fan-out; guarded by CRON_SECRET)
+    const activeCompanies = await listActiveCompaniesAllOrgs();
     if (!activeCompanies.length) {
       return NextResponse.json({ message: "No active companies found." });
     }
@@ -47,13 +45,10 @@ export async function GET(req: NextRequest) {
     // 3. Process each company
     for (const company of activeCompanies) {
       // Aggregate report data
-      const data = await dailyReport(
-        company.orgId.toString(),
-        company.companyGuid
-      );
+      const data = await dailyReport(company.orgId, company.companyGuid);
 
       // Fetch all users in this organization
-      const users = await User.find({ orgId: company.orgId }).lean();
+      const users = await listTeam(company.orgId);
       if (!users.length) continue;
 
       const recipientList = users.map((u) => ({

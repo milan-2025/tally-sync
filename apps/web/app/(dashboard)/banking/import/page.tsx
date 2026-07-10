@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
-import { connectToDatabase } from "@/lib/mongodb";
-import { Ledger, TallyCompany } from "@/lib/models";
+import { getSessionTenant } from "@/lib/tenant";
+import { getActiveCompany } from "@/lib/repo/companies";
+import { listBankLedgerNames } from "@/lib/repo/banking";
 import { ImportForm } from "./import-form";
 
 export const metadata = {
@@ -9,24 +9,15 @@ export const metadata = {
 };
 
 export default async function ImportBankStatementPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const tenant = await getSessionTenant();
+  if (!tenant) redirect("/login");
 
-  await connectToDatabase();
-  
-  const company = await TallyCompany.findOne({ orgId: session.user.orgId, isActive: true }).lean();
+  const company = await getActiveCompany(tenant.orgId);
   if (!company) {
     redirect("/banking");
   }
 
-  // Find bank ledgers
-  const bankLedgers = await Ledger.find({
-    orgId: session.user.orgId,
-    companyGuid: company.companyGuid,
-    parent: { $regex: /Bank/i }
-  })
-    .sort({ name: 1 })
-    .lean();
+  const bankLedgers = await listBankLedgerNames(tenant.orgId, company.companyGuid);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -35,7 +26,7 @@ export default async function ImportBankStatementPage() {
         <p className="text-muted-foreground">Upload CSV or Excel statements from your bank.</p>
       </div>
 
-      <ImportForm bankLedgers={bankLedgers.map(l => l.name)} />
+      <ImportForm bankLedgers={bankLedgers} />
     </div>
   );
 }

@@ -1,11 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getSessionTenant } from "@/lib/tenant";
 import { can } from "@/lib/permissions";
 import { getActiveCompany } from "@/lib/repo/companies";
-import { connectToDatabase } from "@/lib/mongodb";
-import { Ledger, Voucher } from "@/lib/models";
+import { exportCompanyData } from "@/lib/repo/statements";
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
     const tenant = await getSessionTenant();
     if (!tenant) {
@@ -22,12 +21,10 @@ export async function GET(req: NextRequest) {
       return new NextResponse("No active company", { status: 400 });
     }
 
-    await connectToDatabase();
-
-    const [ledgers, vouchers] = await Promise.all([
-      Ledger.find({ orgId: tenant.orgId, companyGuid: active.companyGuid }).lean(),
-      Voucher.find({ orgId: tenant.orgId, companyGuid: active.companyGuid }).lean(),
-    ]);
+    const { ledgers, vouchers } = await exportCompanyData(
+      tenant.orgId,
+      active.companyGuid
+    );
 
     const backupData = {
       timestamp: new Date().toISOString(),

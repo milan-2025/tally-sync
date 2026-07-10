@@ -1,25 +1,22 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Upload, ArrowRight, Building2, Layers } from "lucide-react";
-import { auth } from "@/lib/auth";
-import { Ledger, TallyCompany } from "@/lib/models";
-import { connectToDatabase } from "@/lib/mongodb";
+import { getSessionTenant } from "@/lib/tenant";
+import { getActiveCompany } from "@/lib/repo/companies";
+import { listBankLedgers } from "@/lib/repo/banking";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 
 export const metadata = {
   title: "Banking & Reconciliation",
 };
 
 export default async function BankingHubPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const tenant = await getSessionTenant();
+  if (!tenant) redirect("/login");
 
-  await connectToDatabase();
-  
   // Find active company
-  const company = await TallyCompany.findOne({ orgId: session.user.orgId, isActive: true }).lean();
+  const company = await getActiveCompany(tenant.orgId);
   if (!company) {
     return (
       <div className="flex h-[50vh] flex-col items-center justify-center gap-4 text-center">
@@ -35,13 +32,7 @@ export default async function BankingHubPage() {
   }
 
   // Find bank ledgers (simplification: parent includes 'Bank')
-  const bankLedgers = await Ledger.find({
-    orgId: session.user.orgId,
-    companyGuid: company.companyGuid,
-    parent: { $regex: /Bank/i }
-  })
-    .sort({ name: 1 })
-    .lean();
+  const bankLedgers = await listBankLedgers(tenant.orgId, company.companyGuid);
 
   return (
     <div className="space-y-6">
@@ -70,7 +61,7 @@ export default async function BankingHubPage() {
           </div>
         ) : (
           bankLedgers.map((ledger) => (
-            <Card key={ledger._id.toString()}>
+            <Card key={ledger.name}>
               <CardHeader className="pb-3">
                 <CardTitle className="text-lg">{ledger.name}</CardTitle>
                 <CardDescription>{ledger.parent}</CardDescription>

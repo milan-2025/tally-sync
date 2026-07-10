@@ -1,10 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
-import { gstReport } from "@/lib/repo/statements";
-import { TallyGroup } from "@/lib/models";
-import mongoose from "mongoose";
-import { connectToDatabase } from "@/lib/mongodb";
+import { gstReport, listGroupNames } from "@/lib/repo/statements";
 import { ReportShell } from "@/components/reports/report-shell";
 import { FilterSelect } from "@/components/reports/filter-select";
 import { formatCurrency } from "@/lib/utils";
@@ -32,16 +29,11 @@ export default async function GstReportPage({
     );
   }
   
-  await connectToDatabase();
-  const allGroups = await TallyGroup.find({ orgId: new mongoose.Types.ObjectId(tenant.orgId), companyGuid: active.companyGuid })
-    .select("name")
-    .sort({ name: 1 })
-    .lean();
-    
-  const options = allGroups.map(g => ({ value: g.name, label: g.name }));
-  
+  const groupNames = await listGroupNames(tenant.orgId, active.companyGuid);
+  const options = groupNames.map((name) => ({ value: name, label: name }));
+
   // Try to default to "Duties & Taxes" if it exists
-  const hasDuties = options.some(o => o.value.toLowerCase() === "duties & taxes");
+  const hasDuties = options.some((o) => o.value.toLowerCase() === "duties & taxes");
   const defaultGroup = hasDuties ? "Duties & Taxes" : "";
   
   const resolvedSearchParams = await searchParams;

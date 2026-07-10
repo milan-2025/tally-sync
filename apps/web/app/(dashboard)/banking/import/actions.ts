@@ -1,10 +1,11 @@
 "use server";
 
-import { auth } from "@/lib/auth";
-import { connectToDatabase } from "@/lib/mongodb";
-import { TallyCompany } from "@/lib/models";
-import { BankStatementRow } from "@/lib/models/bank-statement";
 import { revalidatePath } from "next/cache";
+import { getSessionTenant } from "@/lib/tenant";
+import { can } from "@/lib/permissions";
+import { getActiveCompany } from "@/lib/repo/companies";
+import { insertBankStatementRows } from "@/lib/repo/banking";
+import { writeAudit } from "@/lib/repo/audit";
 
 export type ImportRow = {
   date: string;
@@ -19,35 +20,33 @@ export async function importBankStatement(
   bankLedgerName: string,
   rows: ImportRow[]
 ) {
-  const session = await auth();
-  if (!session) return { error: "Not authenticated" };
+  const tenant = await getSessionTenant();
+  if (!tenant) return { error: "Not authenticated" };
+  if (!can(tenant.role, "post")) {
+    return { error: "You don't have permission to import statements." };
+  }
 
-  await connectToDatabase();
-  
-  const company = await TallyCompany.findOne({ orgId: session.user.orgId, isActive: true }).lean();
+  const company = await getActiveCompany(tenant.orgId);
   if (!company) return { error: "No active company" };
 
   try {
-    const docs = rows.map(r => ({
-      orgId: session.user.orgId,
-      companyGuid: company.companyGuid,
+    const count = await insertBankStatementRows(
+      tenant.orgId,
+      company.companyGuid,
       bankLedgerName,
-      date: new Date(r.date),
-      description: r.description,
-      refNumber: r.refNumber,
-      withdrawal: r.withdrawal,
-      deposit: r.deposit,
-      balance: r.balance,
-      status: "unreconciled" as const,
-    }));
+      rows
+    );
 
-    // Use insertMany to bulk insert
-    await BankStatementRow.insertMany(docs);
-    
+    await writeAudit(
+      tenant,
+      "bank.import",
+      `${count} statement row(s) imported for ${bankLedgerName}`
+    );
+
     revalidatePath("/banking");
-    return { success: true, count: docs.length };
-  } catch (error: any) {
+    return { success: true, count };
+  } catch (error) {
     console.error("Import error:", error);
-    return { error: error.message || "Failed to import statement" };
+    return { error: (error as Error).message || "Failed to import statement" };
   }
 }

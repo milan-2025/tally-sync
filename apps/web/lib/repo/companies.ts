@@ -97,6 +97,23 @@ export async function setActiveCompany(
   return true;
 }
 
+/**
+ * System-level: every active company across ALL orgs. Used only by the daily
+ * report cron (which is authenticated by CRON_SECRET, not a user session) to
+ * fan out per-org digests. Not for request-scoped use.
+ */
+export async function listActiveCompaniesAllOrgs(): Promise<
+  { orgId: string; companyGuid: string; companyName: string }[]
+> {
+  await connectToDatabase();
+  const docs = await TallyCompany.find({ isActive: true }).lean();
+  return docs.map((d) => ({
+    orgId: d.orgId.toString(),
+    companyGuid: d.companyGuid,
+    companyName: d.companyName,
+  }));
+}
+
 export async function getActiveCompanyGuid(
   tenantId: string
 ): Promise<string | null> {
