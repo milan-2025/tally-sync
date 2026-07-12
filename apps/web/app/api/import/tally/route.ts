@@ -13,6 +13,8 @@ const schema = z.object({
   action: z.enum(["preview", "commit"]),
   xmls: z.array(z.string()).min(1).max(10),
   withHistory: z.boolean().default(false),
+  /** Set by the Import Helper (Connect to Tally) — the source Tally company. */
+  tallyCompany: z.string().optional(),
 });
 
 /** Parse (preview) or import (commit) Tally XML export files into the active book. */
@@ -36,7 +38,7 @@ export async function POST(req: Request) {
       { status: 400 }
     );
   }
-  const { action, xmls, withHistory } = parsedBody.data;
+  const { action, xmls, withHistory, tallyCompany } = parsedBody.data;
 
   let data;
   try {
@@ -69,7 +71,8 @@ export async function POST(req: Request) {
   await writeAudit(
     tenant,
     "tally.import",
-    `Imported ${result.ledgers} ledgers, ${result.groups} groups, ${result.vouchers} vouchers into ${active.companyName}`
+    `Imported ${result.ledgers} ledgers, ${result.groups} groups, ${result.vouchers} vouchers into ${active.companyName}` +
+      (tallyCompany ? ` (from Tally company "${tallyCompany}")` : "")
   );
   return NextResponse.json({ ok: true, result });
 }

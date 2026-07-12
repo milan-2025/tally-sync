@@ -10,6 +10,8 @@
   "scripts": {
     "dev:web": "npm run dev -w apps/web",
     "seed": "npm run seed -w apps/web",
-    "build:web": "npm run build -w apps/web"
+    "build:web": "npm run build -w apps/web",
+    "helper:dev": "npm run dev -w apps/import-helper",
+    "helper:build:exe": "npm run build:exe -w apps/import-helper"
   }
 }

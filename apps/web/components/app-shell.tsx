@@ -65,7 +65,7 @@ const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }
   { href: "/banking", label: "Banking & BRS", icon: Building2, cap: "post" },
   { href: "/reports", label: "Reports", icon: BarChart3, cap: "view" },
   { href: "/import", label: "Import Data", icon: Database, cap: "post" },
-  { href: "/import-tally", label: "Import from Tally", icon: Database, cap: "manage" },
+  { href: "/import-tally", label: "Import Company Data", icon: Database, cap: "manage" },
   { href: "/backup", label: "Backup", icon: Database, cap: "manage" },
   { href: "/audit", label: "Audit log", icon: ScrollText, cap: "manage" },
   { href: "/team", label: "Team", icon: Shield, cap: "admin" },
