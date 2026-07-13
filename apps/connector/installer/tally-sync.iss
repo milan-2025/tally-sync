@@ -77,25 +77,37 @@ begin
 end;
 
 procedure InitializeWizard;
+var
+  SubCaption: String;
 begin
   AlreadyConfigured := IsConfigured();
-  { The pairing page is shown only on a fresh (never-paired) PC. On an update it
-    is skipped entirely (see ShouldSkipPage), so we only build the first-run
-    prompt here. }
+  { The pairing page is ALWAYS shown (see ShouldSkipPage). On a fresh PC a code
+    is required. On an already-connected PC the code is optional: leaving it
+    blank keeps the current connection (frictionless updates), while entering a
+    new code re-pairs THIS PC to a different account/organization — which is how
+    a second login on the same computer connects its own connector. }
+  if AlreadyConfigured then
+    SubCaption :=
+      'This PC is already connected to an account. Leave the box blank and ' +
+      'click Next to keep that connection, OR paste a NEW pairing code to ' +
+      'connect this PC to a different account/organization.'
+  else
+    SubCaption :=
+      'In your Tally Sync dashboard, open the Connectors page, click ' +
+      '"Generate pairing code", and paste the code below. It links this ' +
+      'computer to your organization.';
   PairingPage := CreateInputQueryPage(wpWelcome,
-    'Connect to your dashboard', 'Enter your pairing code',
-    'In your Tally Sync dashboard, open the Connectors page, click ' +
-    '"Generate pairing code", and paste the code below. It links this ' +
-    'computer to your organization.');
+    'Connect to your dashboard', 'Enter your pairing code', SubCaption);
   PairingPage.Add('Pairing code (e.g. TALLY-XXXX-XXX):', False);
 end;
 
-{ Skip the pairing page on an already-connected PC — an update should be
-  frictionless. To connect this PC to a different account/company later, use
-  Start Menu -> "Reconfigure Tally Sync" (it offers to re-pair). }
+{ Never skip the pairing page. A fresh PC must enter a code; an already-connected
+  PC may leave it blank to keep its connection or enter a new code to switch
+  accounts. Previously this was skipped on any configured PC, which made pairing
+  a second/new login on the same computer impossible. }
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = PairingPage.ID) and AlreadyConfigured;
+  Result := False;
 end;
 
 function GetPairingCode(Param: String): String;
@@ -103,8 +115,9 @@ begin
   Result := Trim(PairingPage.Values[0]);
 end;
 
-{ On a fresh PC the pairing page is shown and a code is REQUIRED. On an update
-  the page is skipped (ShouldSkipPage), so this guard only fires first-time. }
+{ A code is REQUIRED only on a fresh PC. On an already-connected PC the field is
+  optional (blank keeps the current connection; a new code switches accounts), so
+  this guard is skipped there. }
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
