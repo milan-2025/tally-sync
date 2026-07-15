@@ -290,12 +290,14 @@ export interface OverviewSummary {
   cashAndBank: number;
   totalReceivables: number;
   totalPayables: number;
-  /** Today's activity. Sales/purchases from voucher totals; expenses from
-   * line items hitting expense-nature ledgers. */
-  todaySales: number;
-  todayPurchases: number;
-  todayExpenses: number;
-  /** Profit & Loss, derived from income/expense ledger balances. */
+  /** Activity within the selected period (defaults to today when unfiltered).
+   * Sales/purchases from voucher totals; expenses from line items hitting
+   * expense-nature ledgers. */
+  periodSales: number;
+  periodPurchases: number;
+  periodExpenses: number;
+  /** Profit & Loss. Unfiltered: from income/expense ledger balances (Tally's
+   * snapshot). Filtered: from postings movement within the period. */
   income: number;
   expense: number;
   profitLoss: number;
@@ -304,4 +306,19 @@ export interface OverviewSummary {
   lastSyncedAt: string | null;
   topReceivables: OutstandingView[];
   topPayables: OutstandingView[];
+  /** True when a date range was applied, so balances are derived "as at" `asOf`
+   * rather than read from Tally's live snapshot. Drives the UI labelling. */
+  dateFiltered: boolean;
+  /** ISO date the balances are stated as at (null = live snapshot / "now"). */
+  asOf: string | null;
 }
+
+/**
+ * Result of `getOverview`. A discriminated union so the date-filtered path CANNOT
+ * render figures we haven't proven: when our postings don't reconcile with Tally
+ * the caller gets `blocked` (with a reason) instead of numbers. Fail closed by
+ * construction — see `reconcileBalances`.
+ */
+export type OverviewResult =
+  | { status: "ok"; summary: OverviewSummary }
+  | { status: "blocked"; reason: string; mismatches: number };

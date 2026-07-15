@@ -12,6 +12,7 @@ import {
   TrendingDown,
   RefreshCw,
   Inbox,
+  AlertTriangle,
 } from "lucide-react";
 import { getSessionTenant } from "@/lib/tenant";
 import { getOverview } from "@/lib/repo/reports";
@@ -29,7 +30,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
-import { DateRangeFilter } from "@/components/dashboard/date-range-filter";
+import { BlockedNotice } from "@/components/reports/blocked-notice";
 
 export const dynamic = "force-dynamic";
 
@@ -52,8 +53,41 @@ export default async function OverviewPage(
   if (!tenant) redirect("/login");
 
   const active = await getActiveCompany(tenant.orgId);
-  const s = active ? await getOverview(tenant.orgId, active.companyGuid, startDate, endDate) : null;
+  const result = active
+    ? await getOverview(tenant.orgId, active.companyGuid, startDate, endDate)
+    : null;
+
+  // Fail closed: when a date range is applied but our postings don't reconcile with
+  // Tally, getOverview returns `blocked` — show why, never a number we can't prove.
+  if (result?.status === "blocked") {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
+          <p className="text-sm text-muted-foreground">
+            Key balances synced from TallyPrime.
+          </p>
+        </div>
+        <BlockedNotice reason={result.reason} />
+      </div>
+    );
+  }
+
+  const s = result?.status === "ok" ? result.summary : null;
   const hasData = !!s && (s.ledgerCount > 0 || s.voucherCount > 0);
+
+  // Balances are "as at" a date; activity is "for" a period. Label both so the two
+  // kinds of figure are never confused with each other.
+  const rangeLabel =
+    fromStr && toStr
+      ? `${fromStr} → ${toStr}`
+      : fromStr
+        ? `${fromStr} → now`
+        : toStr
+          ? `up to ${toStr}`
+          : "today";
+  const periodHint = s?.dateFiltered ? rangeLabel : "today";
+  const balanceHint = s?.asOf ? `as at ${s.asOf}` : "as of now";
 
   const chartData = s
     ? [
@@ -80,7 +114,6 @@ export default async function OverviewPage(
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <DateRangeFilter />
           <Badge variant="outline" className="gap-1.5 h-8">
             <RefreshCw className="size-3" />
             Last sync {formatRelativeTime(s?.lastSyncedAt ?? null)}
@@ -103,26 +136,28 @@ export default async function OverviewPage(
               value={formatCurrency(s.cash)}
               icon={Wallet}
               tone="default"
+              hint={balanceHint}
             />
             <StatCard
               label="Bank"
               value={formatCurrency(s.bank)}
               icon={Landmark}
               tone="default"
+              hint={balanceHint}
             />
             <StatCard
               label="Receivables"
               value={formatCurrency(s.totalReceivables)}
               icon={ArrowDownLeft}
               tone="positive"
-              hint={`${s.topReceivables.length} parties owe you`}
+              hint={`${s.topReceivables.length} parties owe you · ${balanceHint}`}
             />
             <StatCard
               label="Payables"
               value={formatCurrency(s.totalPayables)}
               icon={ArrowUpRight}
               tone="negative"
-              hint={`${s.topPayables.length} parties you owe`}
+              hint={`${s.topPayables.length} parties you owe · ${balanceHint}`}
             />
           </div>
 
@@ -130,21 +165,24 @@ export default async function OverviewPage(
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
               label="Sales"
-              value={formatCurrency(s.todaySales)}
+              value={formatCurrency(s.periodSales)}
               icon={ShoppingCart}
               tone="positive"
+              hint={periodHint}
             />
             <StatCard
               label="Purchases"
-              value={formatCurrency(s.todayPurchases)}
+              value={formatCurrency(s.periodPurchases)}
               icon={Package}
               tone="default"
+              hint={periodHint}
             />
             <StatCard
               label="Expenses"
-              value={formatCurrency(s.todayExpenses)}
+              value={formatCurrency(s.periodExpenses)}
               icon={Receipt}
               tone="default"
+              hint={periodHint}
             />
             <StatCard
               label={s.profitLoss >= 0 ? "Profit" : "Loss"}

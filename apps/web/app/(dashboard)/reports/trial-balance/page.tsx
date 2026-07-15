@@ -2,8 +2,11 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { trialBalance } from "@/lib/repo/statements";
+import { parseDateRange } from "@/lib/date-range";
+import { resolveReportScope } from "@/lib/repo/report-scope";
 import { formatCurrency } from "@/lib/utils";
 import { ReportShell } from "@/components/reports/report-shell";
+import { BlockedNotice } from "@/components/reports/blocked-notice";
 import { Card } from "@/components/ui/card";
 import {
   Table,
@@ -16,19 +19,39 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function TrialBalancePage() {
+export default async function TrialBalancePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ from?: string; to?: string }>;
+}) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
   const active = await getActiveCompany(tenant.orgId);
-  const data = active
-    ? await trialBalance(tenant.orgId, active.companyGuid)
-    : { rows: [], totalDr: 0, totalCr: 0 };
+  const range = parseDateRange(await searchParams);
+  const scope = active
+    ? await resolveReportScope(tenant.orgId, active.companyGuid, range)
+    : null;
+
+  // A trial balance is an as-at statement → scope.asOf.
+  const subtitle = active
+    ? `${active.companyName}${range.filtered ? ` · as at ${range.toStr ?? "now"}` : ""}`
+    : "No active company";
+
+  if (scope?.status === "blocked") {
+    return (
+      <ReportShell title="Trial Balance" subtitle={subtitle}>
+        <BlockedNotice reason={scope.reason} />
+      </ReportShell>
+    );
+  }
+
+  const data =
+    active && scope
+      ? await trialBalance(tenant.orgId, active.companyGuid, scope.asOf)
+      : { rows: [], totalDr: 0, totalCr: 0 };
 
   return (
-    <ReportShell
-      title="Trial Balance"
-      subtitle={active ? active.companyName : "No active company"}
-    >
+    <ReportShell title="Trial Balance" subtitle={subtitle}>
       <Card className="p-0 overflow-hidden">
         <div className="overflow-x-auto">
           <Table>

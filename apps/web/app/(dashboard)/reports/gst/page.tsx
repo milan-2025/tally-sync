@@ -2,7 +2,10 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { gstReport, listGroupNames } from "@/lib/repo/statements";
+import { parseDateRange, describeRange } from "@/lib/date-range";
+import { resolveReportScope } from "@/lib/repo/report-scope";
 import { ReportShell } from "@/components/reports/report-shell";
+import { BlockedNotice } from "@/components/reports/blocked-notice";
 import { FilterSelect } from "@/components/reports/filter-select";
 import { formatCurrency } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,7 +16,7 @@ export const dynamic = "force-dynamic";
 export default async function GstReportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ group?: string }>;
+  searchParams: Promise<{ group?: string; from?: string; to?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -38,9 +41,23 @@ export default async function GstReportPage({
   
   const resolvedSearchParams = await searchParams;
   const taxGroup = resolvedSearchParams.group || defaultGroup;
-  
-  const summary = taxGroup 
-    ? await gstReport(tenant.orgId, active.companyGuid, taxGroup)
+
+  const range = parseDateRange(resolvedSearchParams);
+  const scope = await resolveReportScope(tenant.orgId, active.companyGuid, range);
+
+  if (scope.status === "blocked") {
+    return (
+      <ReportShell
+        title="GST Report"
+        subtitle={`${active.companyName} · ${describeRange(range)}`}
+      >
+        <BlockedNotice reason={scope.reason} />
+      </ReportShell>
+    );
+  }
+
+  const summary = taxGroup
+    ? await gstReport(tenant.orgId, active.companyGuid, taxGroup, scope.period)
     : { ledgers: [], totalOutput: 0, totalInput: 0, netPayable: 0 };
 
   return (

@@ -4,9 +4,12 @@ import { ChevronRight, BookOpen } from "lucide-react";
 import { getSessionTenant } from "@/lib/tenant";
 import { listLedgers } from "@/lib/repo/reports";
 import { getActiveCompany } from "@/lib/repo/companies";
+import { parseDateRange } from "@/lib/date-range";
+import { resolveReportScope } from "@/lib/repo/report-scope";
 import { formatSignedCurrency, cn } from "@/lib/utils";
 import { LedgerSearch } from "@/components/ledgers/ledger-search";
 import { EmptyState } from "@/components/empty-state";
+import { BlockedNotice } from "@/components/reports/blocked-notice";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Pagination } from "@/components/pagination";
@@ -16,20 +19,49 @@ export const dynamic = "force-dynamic";
 export default async function LedgersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ search?: string; page?: string }>;
+  searchParams: Promise<{
+    search?: string;
+    page?: string;
+    from?: string;
+    to?: string;
+  }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
 
-  const { search, page } = await searchParams;
-  const currentPage = Number(page) || 1;
+  const sp = await searchParams;
+  const { search } = sp;
+  const currentPage = Number(sp.page) || 1;
   const limit = 25;
   const skip = (currentPage - 1) * limit;
 
   const active = await getActiveCompany(tenant.orgId);
-  const result = active
-    ? await listLedgers(tenant.orgId, active.companyGuid, { search, limit, skip })
-    : { data: [], total: 0 };
+  const range = parseDateRange(sp);
+  const scope = active
+    ? await resolveReportScope(tenant.orgId, active.companyGuid, range)
+    : null;
+
+  if (scope?.status === "blocked") {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Ledgers</h1>
+        </div>
+        <BlockedNotice reason={scope.reason} />
+      </div>
+    );
+  }
+
+  // Balances are stated as at the range end when filtered.
+  const result =
+    active && scope
+      ? await listLedgers(tenant.orgId, active.companyGuid, {
+          search,
+          limit,
+          skip,
+          asOf: scope.asOf,
+        })
+      : { data: [], total: 0 };
 
   const ledgers = result.data;
 
@@ -40,7 +72,8 @@ export default async function LedgersPage({
           <h1 className="text-2xl font-semibold tracking-tight">Ledgers</h1>
           <p className="text-sm text-muted-foreground">
             {result.total} account{result.total === 1 ? "" : "s"}
-            {search ? ` matching “${search}”` : ""}.
+            {search ? ` matching “${search}”` : ""}
+            {range.filtered ? ` · balances as at ${range.toStr ?? "now"}` : ""}.
           </p>
         </div>
         <LedgerSearch />

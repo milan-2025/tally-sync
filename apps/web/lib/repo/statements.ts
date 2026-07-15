@@ -2,15 +2,32 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Ledger, Voucher, TallyGroup } from "@/lib/models";
 import { loadGroupClassifier } from "@/lib/repo/groups";
+import { computeBalanceMap, computeMovementMap } from "@/lib/repo/postings";
 
 /**
  * Financial statements + reports, computed from synced ledgers/vouchers and the
  * group classifier. Balances are Dr-positive, Cr-negative (our convention).
+ *
+ * Date awareness: Tally publishes only an "as of now" snapshot
+ * (`Ledger.closingBalance`), so any dated figure is derived from postings instead —
+ * see `lib/repo/postings`. Callers pass a `BalanceScope` (usually built by
+ * `resolveReportScope`, which also enforces the reconciliation gate). With no scope
+ * these functions read Tally's snapshot exactly as they always did.
  */
 
 function oid(id: string) {
   return new mongoose.Types.ObjectId(id);
 }
+
+/**
+ * How to value ledgers for a report:
+ *  - `asAt`     → cumulative balance on a date (balance sheet, trial balance).
+ *  - `movement` → net activity within a period (P&L, expense report).
+ *  - omitted    → Tally's live snapshot.
+ */
+export type BalanceScope =
+  | { type: "asAt"; asOf: Date }
+  | { type: "movement"; start: Date; end: Date };
 
 // --- Trial Balance ---
 export interface TrialBalanceRow {
@@ -20,19 +37,26 @@ export interface TrialBalanceRow {
   cr: number;
 }
 
-export async function trialBalance(tenantId: string, companyGuid: string) {
+/** Trial balance, as at `asOf` (or live from Tally's snapshot when omitted). */
+export async function trialBalance(
+  tenantId: string,
+  companyGuid: string,
+  asOf?: Date
+) {
   await connectToDatabase();
-  const docs = await Ledger.find({ orgId: oid(tenantId), companyGuid })
-    .select("name parent closingBalance")
-    .sort({ parent: 1, name: 1 })
-    .lean();
-  const rows: TrialBalanceRow[] = docs
-    .filter((d) => Math.round(d.closingBalance * 100) !== 0)
-    .map((d) => ({
-      name: d.name,
-      parent: d.parent,
-      dr: d.closingBalance > 0 ? d.closingBalance : 0,
-      cr: d.closingBalance < 0 ? -d.closingBalance : 0,
+  const leds = await classifiedLedgers(
+    tenantId,
+    companyGuid,
+    asOf ? { type: "asAt", asOf } : undefined
+  );
+  const rows: TrialBalanceRow[] = leds
+    .filter((l) => Math.round(l.cb * 100) !== 0)
+    .sort((a, b) => a.parent.localeCompare(b.parent) || a.name.localeCompare(b.name))
+    .map((l) => ({
+      name: l.name,
+      parent: l.parent,
+      dr: l.cb > 0 ? l.cb : 0,
+      cr: l.cb < 0 ? -l.cb : 0,
     }));
   const totalDr = rows.reduce((s, r) => s + r.dr, 0);
   const totalCr = rows.reduce((s, r) => s + r.cr, 0);
@@ -46,19 +70,30 @@ interface ClassifiedLedger {
   cb: number;
   nature: string;
 }
+/**
+ * Classify every ledger once and value it according to `scope`. `cb` is the ledger's
+ * value for the report: a cumulative balance for `asAt`, net movement for `movement`,
+ * or Tally's snapshot when unscoped.
+ */
 async function classifiedLedgers(
   tenantId: string,
-  companyGuid: string
+  companyGuid: string,
+  scope?: BalanceScope
 ): Promise<ClassifiedLedger[]> {
   const orgId = oid(tenantId);
-  const [classifier, docs] = await Promise.all([
+  const [classifier, docs, valued] = await Promise.all([
     loadGroupClassifier(tenantId, companyGuid),
     Ledger.find({ orgId, companyGuid }).select("name parent closingBalance").lean(),
+    !scope
+      ? Promise.resolve(null)
+      : scope.type === "asAt"
+        ? computeBalanceMap(tenantId, companyGuid, scope.asOf)
+        : computeMovementMap(tenantId, companyGuid, scope.start, scope.end),
   ]);
   return docs.map((d) => ({
     name: d.name,
     parent: d.parent,
-    cb: d.closingBalance,
+    cb: valued ? valued.get(d.name) ?? 0 : d.closingBalance,
     nature: classifier.natureOf(d.parent),
   }));
 }
@@ -70,9 +105,22 @@ export interface AmountRow {
 }
 
 // --- Profit & Loss ---
-export async function profitAndLoss(tenantId: string, companyGuid: string) {
+/**
+ * P&L for a period. Income/expense are a FLOW, so a filtered P&L uses movement
+ * within [start, end] — not a cumulative balance. Unfiltered it keeps using Tally's
+ * snapshot (i.e. all-time), as before.
+ */
+export async function profitAndLoss(
+  tenantId: string,
+  companyGuid: string,
+  period?: { start: Date; end: Date }
+) {
   await connectToDatabase();
-  const leds = await classifiedLedgers(tenantId, companyGuid);
+  const leds = await classifiedLedgers(
+    tenantId,
+    companyGuid,
+    period ? { type: "movement", ...period } : undefined
+  );
   const nonZero = (l: ClassifiedLedger) => Math.round(l.cb * 100) !== 0;
   const income: AmountRow[] = leds
     .filter((l) => l.nature === "income" && nonZero(l))
@@ -95,9 +143,22 @@ export async function profitAndLoss(tenantId: string, companyGuid: string) {
 const ASSET_NATURES = new Set(["cash", "bank", "receivable", "asset"]);
 const LIABILITY_NATURES = new Set(["payable", "liability"]);
 
-export async function balanceSheet(tenantId: string, companyGuid: string) {
+/**
+ * Balance sheet as at `asOf`. Everything here is cumulative — including `netProfit`,
+ * which is retained earnings (accumulated P&L *up to* the date), so it uses the same
+ * as-at scope rather than a period movement.
+ */
+export async function balanceSheet(
+  tenantId: string,
+  companyGuid: string,
+  asOf?: Date
+) {
   await connectToDatabase();
-  const leds = await classifiedLedgers(tenantId, companyGuid);
+  const leds = await classifiedLedgers(
+    tenantId,
+    companyGuid,
+    asOf ? { type: "asAt", asOf } : undefined
+  );
   const nonZero = (l: ClassifiedLedger) => Math.round(l.cb * 100) !== 0;
   const assets: AmountRow[] = leds
     .filter((l) => ASSET_NATURES.has(l.nature) && nonZero(l))
@@ -122,14 +183,20 @@ export async function balanceSheet(tenantId: string, companyGuid: string) {
 }
 
 // --- Expense report (expense heads with totals) ---
+/** Expense heads. Expenses are a flow → a filtered report uses period movement. */
 export async function expenseReport(
   tenantId: string,
   companyGuid: string,
   limit = 25,
-  skip = 0
+  skip = 0,
+  period?: { start: Date; end: Date }
 ) {
   await connectToDatabase();
-  const leds = await classifiedLedgers(tenantId, companyGuid);
+  const leds = await classifiedLedgers(
+    tenantId,
+    companyGuid,
+    period ? { type: "movement", ...period } : undefined
+  );
   const rows: AmountRow[] = leds
     .filter((l) => l.nature === "expense" && Math.round(l.cb * 100) !== 0)
     .map((l) => ({ name: l.name, parent: l.parent, amount: l.cb }))
@@ -153,19 +220,22 @@ export interface VoucherReportRow {
   amount: number;
 }
 
+/** Vouchers of the given types, optionally restricted to a date period. */
 export async function voucherReport(
   tenantId: string,
   companyGuid: string,
   types: string[],
   limit = 25,
-  skip = 0
+  skip = 0,
+  period?: { start: Date; end: Date }
 ) {
   await connectToDatabase();
-  const filter = {
+  const filter: Record<string, unknown> = {
     orgId: oid(tenantId),
     companyGuid,
     voucherType: { $in: types },
   };
+  if (period) filter.date = { $gte: period.start, $lte: period.end };
   const [docs, totalRecords, agg] = await Promise.all([
     Voucher.find(filter)
       .select("date voucherType voucherNumber partyName amount")
@@ -239,46 +309,71 @@ function computeRunningBalance(
   });
 }
 
-// --- Cash Book ---
-export async function cashBook(
+/**
+ * Shared engine for the "book" reports (cash book, bank book, ledger statement):
+ * a running balance over the vouchers touching a set of ledgers.
+ *
+ * The subtle part is the opening balance. `Ledger.openingBalance` is as at the START
+ * OF THE BOOKS, so for a period it must be rolled forward:
+ *
+ *     period opening = books-start opening + Σ(entries dated BEFORE period.start)
+ *
+ * The running balance then continues from there over the period's rows, so the
+ * closing balance of one period is exactly the opening of the next.
+ */
+async function ledgerSetBook(
   tenantId: string,
   companyGuid: string,
-  limit = 25,
-  skip = 0
+  ledgerNames: Set<string>,
+  baseOpening: number,
+  limit: number,
+  skip: number,
+  period?: { start: Date; end: Date }
 ) {
-  await connectToDatabase();
   const orgId = oid(tenantId);
+  const names = Array.from(ledgerNames);
+  if (names.length === 0)
+    return { openingBalance: 0, rows: [], total: 0, closingBalance: 0 };
 
-  const classifier = await loadGroupClassifier(tenantId, companyGuid);
-  const ledgers = await Ledger.find({ orgId, companyGuid })
-    .select("name parent openingBalance closingBalance")
-    .lean();
-  const cashLedgers = ledgers.filter((l) => classifier.natureOf(l.parent) === "cash");
-  const cashLedgerNames = new Set(cashLedgers.map((l) => l.name));
+  let openingBalance = baseOpening;
+  if (period) {
+    const prior = await Voucher.aggregate<{ total: number }>([
+      {
+        $match: {
+          orgId,
+          companyGuid,
+          date: { $lt: period.start },
+          "entries.ledgerName": { $in: names },
+        },
+      },
+      { $unwind: "$entries" },
+      { $match: { "entries.ledgerName": { $in: names } } },
+      { $group: { _id: null, total: { $sum: "$entries.amount" } } },
+    ]);
+    openingBalance += prior[0]?.total ?? 0;
+  }
 
-  const openingBalance = cashLedgers.reduce((sum, l) => sum + l.openingBalance, 0);
-
-  const vouchers = await Voucher.find({
+  const filter: Record<string, unknown> = {
     orgId,
     companyGuid,
-    "entries.ledgerName": { $in: Array.from(cashLedgerNames) },
-  })
+    "entries.ledgerName": { $in: names },
+  };
+  if (period) filter.date = { $gte: period.start, $lte: period.end };
+
+  const vouchers = await Voucher.find(filter)
     .select("date voucherNumber voucherType entries")
     .sort({ date: 1 })
     .lean();
 
-  const rowsRaw = vouchers.map((v) => {
-    const amount = v.entries
-      .filter((e) => cashLedgerNames.has(e.ledgerName))
-      .reduce((s, e) => s + e.amount, 0);
-    return {
-      date: v.date,
-      voucherNumber: v.voucherNumber,
-      voucherType: v.voucherType,
-      particulars: getParticulars(v.entries, cashLedgerNames),
-      amount,
-    };
-  });
+  const rowsRaw = vouchers.map((v) => ({
+    date: v.date,
+    voucherNumber: v.voucherNumber,
+    voucherType: v.voucherType,
+    particulars: getParticulars(v.entries, ledgerNames),
+    amount: v.entries
+      .filter((e) => ledgerNames.has(e.ledgerName))
+      .reduce((s, e) => s + e.amount, 0),
+  }));
 
   const rows = computeRunningBalance(openingBalance, rowsRaw);
   return {
@@ -289,13 +384,42 @@ export async function cashBook(
   };
 }
 
+// --- Cash Book ---
+export async function cashBook(
+  tenantId: string,
+  companyGuid: string,
+  limit = 25,
+  skip = 0,
+  period?: { start: Date; end: Date }
+) {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const classifier = await loadGroupClassifier(tenantId, companyGuid);
+  const ledgers = await Ledger.find({ orgId, companyGuid })
+    .select("name parent openingBalance closingBalance")
+    .lean();
+  const cashLedgers = ledgers.filter((l) => classifier.natureOf(l.parent) === "cash");
+
+  return ledgerSetBook(
+    tenantId,
+    companyGuid,
+    new Set(cashLedgers.map((l) => l.name)),
+    cashLedgers.reduce((sum, l) => sum + l.openingBalance, 0),
+    limit,
+    skip,
+    period
+  );
+}
+
 // --- Bank Book ---
 export async function bankBook(
   tenantId: string,
   companyGuid: string,
   filterLedger?: string,
   limit = 25,
-  skip = 0
+  skip = 0,
+  period?: { start: Date; end: Date }
 ) {
   await connectToDatabase();
   const orgId = oid(tenantId);
@@ -310,38 +434,15 @@ export async function bankBook(
     bankLedgers = bankLedgers.filter((l) => l.name === filterLedger);
   }
 
-  const bankLedgerNames = new Set(bankLedgers.map((l) => l.name));
-  const openingBalance = bankLedgers.reduce((sum, l) => sum + l.openingBalance, 0);
-
-  const vouchers = await Voucher.find({
-    orgId,
+  return ledgerSetBook(
+    tenantId,
     companyGuid,
-    "entries.ledgerName": { $in: Array.from(bankLedgerNames) },
-  })
-    .select("date voucherNumber voucherType entries")
-    .sort({ date: 1 })
-    .lean();
-
-  const rowsRaw = vouchers.map((v) => {
-    const amount = v.entries
-      .filter((e) => bankLedgerNames.has(e.ledgerName))
-      .reduce((s, e) => s + e.amount, 0);
-    return {
-      date: v.date,
-      voucherNumber: v.voucherNumber,
-      voucherType: v.voucherType,
-      particulars: getParticulars(v.entries, bankLedgerNames),
-      amount,
-    };
-  });
-
-  const rows = computeRunningBalance(openingBalance, rowsRaw);
-  return {
-    openingBalance,
-    rows: rows.slice(skip, skip + limit),
-    total: rows.length,
-    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : openingBalance,
-  };
+    new Set(bankLedgers.map((l) => l.name)),
+    bankLedgers.reduce((sum, l) => sum + l.openingBalance, 0),
+    limit,
+    skip,
+    period
+  );
 }
 
 // --- Ledger Statement ---
@@ -350,7 +451,8 @@ export async function ledgerStatement(
   companyGuid: string,
   ledgerName: string,
   limit = 25,
-  skip = 0
+  skip = 0,
+  period?: { start: Date; end: Date }
 ) {
   await connectToDatabase();
   const orgId = oid(tenantId);
@@ -358,37 +460,15 @@ export async function ledgerStatement(
   const ledger = await Ledger.findOne({ orgId, companyGuid, name: ledgerName }).lean();
   if (!ledger) return { openingBalance: 0, rows: [], total: 0, closingBalance: 0 };
 
-  const targetNames = new Set([ledger.name]);
-
-  const vouchers = await Voucher.find({
-    orgId,
+  return ledgerSetBook(
+    tenantId,
     companyGuid,
-    "entries.ledgerName": ledgerName,
-  })
-    .select("date voucherNumber voucherType entries")
-    .sort({ date: 1 })
-    .lean();
-
-  const rowsRaw = vouchers.map((v) => {
-    const amount = v.entries
-      .filter((e) => e.ledgerName === ledgerName)
-      .reduce((s, e) => s + e.amount, 0);
-    return {
-      date: v.date,
-      voucherNumber: v.voucherNumber,
-      voucherType: v.voucherType,
-      particulars: getParticulars(v.entries, targetNames),
-      amount,
-    };
-  });
-
-  const rows = computeRunningBalance(ledger.openingBalance, rowsRaw);
-  return {
-    openingBalance: ledger.openingBalance,
-    rows: rows.slice(skip, skip + limit),
-    total: rows.length,
-    closingBalance: rows.length > 0 ? rows[rows.length - 1].balance : ledger.openingBalance,
-  };
+    new Set([ledger.name]),
+    ledger.openingBalance,
+    limit,
+    skip,
+    period
+  );
 }
 
 // --- GST Report ---
@@ -399,10 +479,16 @@ export interface GstReportSummary {
   netPayable: number;
 }
 
+/**
+ * GST summary from tax-ledger movements, optionally restricted to a period.
+ * (The statutory returns — gstr1Report/gstr3bReport/tdsReport — take their own tax
+ * period and are deliberately NOT driven by the global browsing filter.)
+ */
 export async function gstReport(
   tenantId: string,
   companyGuid: string,
-  taxGroupName: string = "Duties & Taxes"
+  taxGroupName: string = "Duties & Taxes",
+  period?: { start: Date; end: Date }
 ): Promise<GstReportSummary> {
   await connectToDatabase();
   const orgId = oid(tenantId);
@@ -412,11 +498,14 @@ export async function gstReport(
     .lean();
   const taxLedgerNames = new Set(taxLedgers.map((l) => l.name));
 
-  const vouchers = await Voucher.find({
+  const voucherFilter: Record<string, unknown> = {
     orgId,
     companyGuid,
     "entries.ledgerName": { $in: Array.from(taxLedgerNames) },
-  })
+  };
+  if (period) voucherFilter.date = { $gte: period.start, $lte: period.end };
+
+  const vouchers = await Voucher.find(voucherFilter)
     .select("entries")
     .lean();
 

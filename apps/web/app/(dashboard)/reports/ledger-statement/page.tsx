@@ -2,7 +2,10 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { ledgerStatement, listLedgerNames } from "@/lib/repo/statements";
+import { parseDateRange, describeRange } from "@/lib/date-range";
+import { resolveReportScope } from "@/lib/repo/report-scope";
 import { ReportShell } from "@/components/reports/report-shell";
+import { BlockedNotice } from "@/components/reports/blocked-notice";
 import { BookTable } from "@/components/reports/book-table";
 import { FilterSelect } from "@/components/reports/filter-select";
 import { Pagination } from "@/components/pagination";
@@ -12,7 +15,12 @@ export const dynamic = "force-dynamic";
 export default async function LedgerStatementPage({
   searchParams,
 }: {
-  searchParams: Promise<{ ledger?: string; page?: string }>;
+  searchParams: Promise<{
+    ledger?: string;
+    page?: string;
+    from?: string;
+    to?: string;
+  }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -38,15 +46,33 @@ export default async function LedgerStatementPage({
   const limit = 25;
   const skip = (currentPage - 1) * limit;
 
-  const { openingBalance, rows, total, closingBalance } = filterLedger 
-    ? await ledgerStatement(tenant.orgId, active.companyGuid, filterLedger, limit, skip)
+  const range = parseDateRange(resolvedSearchParams);
+  const scope = await resolveReportScope(tenant.orgId, active.companyGuid, range);
+  const subtitle = `${active.companyName}${
+    range.filtered ? ` · ${describeRange(range)}` : ""
+  }`;
+
+  if (scope.status === "blocked") {
+    return (
+      <ReportShell title="Ledger Statement" subtitle={subtitle}>
+        <BlockedNotice reason={scope.reason} />
+      </ReportShell>
+    );
+  }
+
+  const { openingBalance, rows, total, closingBalance } = filterLedger
+    ? await ledgerStatement(
+        tenant.orgId,
+        active.companyGuid,
+        filterLedger,
+        limit,
+        skip,
+        scope.period
+      )
     : { openingBalance: 0, rows: [], total: 0, closingBalance: 0 };
 
   return (
-    <ReportShell
-      title="Ledger Statement"
-      subtitle={active.companyName}
-    >
+    <ReportShell title="Ledger Statement" subtitle={subtitle}>
       <div className="mb-4 flex items-center justify-end">
         <FilterSelect
           paramName="ledger"

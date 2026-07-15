@@ -1,0 +1,299 @@
+import mongoose from "mongoose";
+import { connectToDatabase } from "@/lib/mongodb";
+import { Ledger, Voucher } from "@/lib/models";
+
+/**
+ * Balances derived from postings (`Voucher.entries[]`), for DATE-AWARE reporting.
+ *
+ * Why this exists: Tally pushes only a *snapshot* (`Ledger.closingBalance` = "as of
+ * now"), which cannot answer "what was the cash balance on 30 June?". To support the
+ * global date filter we recompute balances ourselves:
+ *
+ *     balance(asOf) = openingBalance + Σ(entry amounts for vouchers dated ≤ asOf)
+ *
+ * CORRECTNESS (this is the whole point — see `reconcileBalances`):
+ * Tally is the master here, so a derived figure that disagrees with Tally is worse
+ * than no figure at all. Deriving is only safe when our voucher history is COMPLETE
+ * and correctly signed. We can prove both, because Tally gives us opening AND closing
+ * balances, which pins down the invariant:
+ *
+ *     openingBalance + Σ(ALL entries) == closingBalance
+ *
+ * If that holds, the transaction set is complete and the signs are right — so any
+ * date-restricted slice of the same sum is provably correct. If it fails, callers MUST
+ * fail closed (show nothing) rather than render a believable-but-wrong number.
+ *
+ * Conventions:
+ *  - Amounts are Dr-positive / Cr-negative (`VoucherEntry` in @tally-sync/shared), the
+ *    same convention as `Ledger.openingBalance`/`closingBalance`.
+ *  - `Voucher.date` is stored as UTC midnight of the Tally date (ingest does
+ *    `new Date("YYYY-MM-DD")`), so UTC range bounds line up exactly with voucher dates.
+ *  - Ledgers are matched to entries BY NAME (`entries.ledgerName`), which is how Tally
+ *    identifies them on vouchers. Renames can orphan movements — `reconcileBalances`
+ *    detects that.
+ *
+ * This module is READ-ONLY. Writes on this branch still go through the Tally command
+ * queue; Tally remains the source of truth.
+ */
+
+function oid(id: string) {
+  return new mongoose.Types.ObjectId(id);
+}
+
+/** Currency tolerance (1 paisa) for float comparisons. */
+const EPSILON = 0.01;
+
+export interface ComputedBalance {
+  name: string;
+  parent: string;
+  balance: number; // Dr-positive, Cr-negative
+}
+
+/**
+ * Cumulative (as-at) balance for every ledger:
+ *   balance = openingBalance + Σ(entry amounts for vouchers dated ≤ asOf)
+ *
+ * With no `asOf` this is the all-time balance ("now") — which, when the reconciliation
+ * invariant holds, equals Tally's `closingBalance` by definition.
+ *
+ * `asOf` is inclusive. Voucher dates are UTC midnight, so any time-of-day on the target
+ * date includes that day's vouchers.
+ */
+export async function computeLedgerBalances(
+  tenantId: string,
+  companyGuid: string,
+  asOf?: Date
+): Promise<ComputedBalance[]> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const match: Record<string, unknown> = { orgId, companyGuid };
+  if (asOf) match.date = { $lte: asOf };
+
+  const [ledgers, sums] = await Promise.all([
+    Ledger.find({ orgId, companyGuid })
+      .select("name parent openingBalance")
+      .lean(),
+    Voucher.aggregate<{ _id: string; total: number }>([
+      { $match: match },
+      { $unwind: "$entries" },
+      { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
+    ]),
+  ]);
+
+  const movement = new Map<string, number>();
+  for (const s of sums) movement.set(s._id, s.total);
+
+  return ledgers.map((l) => ({
+    name: l.name,
+    parent: l.parent,
+    balance: l.openingBalance + (movement.get(l.name) ?? 0),
+  }));
+}
+
+/**
+ * Net movement per ledger WITHIN a period (no opening balance). This is what a P&L
+ * needs: income/expense activity for one period, which "resets" each period simply
+ * because we only sum entries dated in [start, end]. Both bounds are inclusive.
+ */
+export async function computePeriodMovements(
+  tenantId: string,
+  companyGuid: string,
+  start: Date,
+  end: Date
+): Promise<ComputedBalance[]> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const [ledgers, sums] = await Promise.all([
+    Ledger.find({ orgId, companyGuid }).select("name parent").lean(),
+    Voucher.aggregate<{ _id: string; total: number }>([
+      { $match: { orgId, companyGuid, date: { $gte: start, $lte: end } } },
+      { $unwind: "$entries" },
+      { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
+    ]),
+  ]);
+
+  const movement = new Map<string, number>();
+  for (const s of sums) movement.set(s._id, s.total);
+
+  return ledgers.map((l) => ({
+    name: l.name,
+    parent: l.parent,
+    balance: movement.get(l.name) ?? 0,
+  }));
+}
+
+/** Computed balances as a `name → balance` map (as-at `asOf`, or all-time). */
+export async function computeBalanceMap(
+  tenantId: string,
+  companyGuid: string,
+  asOf?: Date
+): Promise<Map<string, number>> {
+  const balances = await computeLedgerBalances(tenantId, companyGuid, asOf);
+  return new Map(balances.map((b) => [b.name, b.balance]));
+}
+
+/** Net movement per ledger within a period, as a `name → amount` map. */
+export async function computeMovementMap(
+  tenantId: string,
+  companyGuid: string,
+  start: Date,
+  end: Date
+): Promise<Map<string, number>> {
+  const movements = await computePeriodMovements(tenantId, companyGuid, start, end);
+  return new Map(movements.map((m) => [m.name, m.balance]));
+}
+
+/** Balance of a single ledger by name (opening + movement up to `asOf`). */
+export async function computeLedgerBalance(
+  tenantId: string,
+  companyGuid: string,
+  ledgerName: string,
+  asOf?: Date
+): Promise<number> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const match: Record<string, unknown> = {
+    orgId,
+    companyGuid,
+    "entries.ledgerName": ledgerName,
+  };
+  if (asOf) match.date = { $lte: asOf };
+
+  const [ledger, agg] = await Promise.all([
+    Ledger.findOne({ orgId, companyGuid, name: ledgerName })
+      .select("openingBalance")
+      .lean(),
+    Voucher.aggregate<{ total: number }>([
+      { $match: match },
+      { $unwind: "$entries" },
+      { $match: { "entries.ledgerName": ledgerName } },
+      { $group: { _id: null, total: { $sum: "$entries.amount" } } },
+    ]),
+  ]);
+  if (!ledger) return 0;
+  return ledger.openingBalance + (agg[0]?.total ?? 0);
+}
+
+// ---------------------------------------------------------------------------
+// Reconciliation — the correctness gate
+// ---------------------------------------------------------------------------
+
+export interface LedgerReconciliation {
+  name: string;
+  parent: string;
+  /** openingBalance + Σ(all entries) — what our postings say. */
+  derived: number;
+  /** Tally's own snapshot. */
+  tallyClosing: number;
+  /** derived − tallyClosing (0 when we agree with Tally). */
+  diff: number;
+  ok: boolean;
+}
+
+export interface ReconciliationReport {
+  /** THE GATE. When false, callers must not serve derived figures. */
+  ok: boolean;
+  ledgerCount: number;
+  /** Only the ledgers that disagree with Tally (keeps the payload small). */
+  mismatches: LedgerReconciliation[];
+  /** Entry ledger names with no matching Ledger — e.g. renamed in Tally. */
+  orphanLedgerNames: string[];
+  /** Σ of all derived balances; ~0 in a balanced book (total Dr == total Cr). */
+  trialBalanceDelta: number;
+  balanced: boolean;
+  /** Human-readable explanation when `ok` is false. */
+  reason?: string;
+}
+
+/**
+ * Prove that derived balances agree with Tally before we ever show one.
+ *
+ * Checks, all of which must pass:
+ *  1. Per ledger: `openingBalance + Σ(all entries) == closingBalance` — proves the
+ *     voucher history is complete AND the Dr/Cr signs are right. A missing backfill
+ *     (the classic: the connector was upgraded on an already-paired PC so the
+ *     books-beginning reload never ran) shows up here immediately.
+ *  2. No orphan entries — every `entries.ledgerName` resolves to a real ledger, so no
+ *     movement is silently dropped.
+ *  3. The book balances — total Dr == total Cr (Σ Dr-positive balances ≈ 0).
+ *
+ * Fail closed: if `ok` is false, show the reason, not a number.
+ */
+export async function reconcileBalances(
+  tenantId: string,
+  companyGuid: string
+): Promise<ReconciliationReport> {
+  await connectToDatabase();
+  const orgId = oid(tenantId);
+
+  const [ledgers, sums] = await Promise.all([
+    Ledger.find({ orgId, companyGuid })
+      .select("name parent openingBalance closingBalance")
+      .lean(),
+    Voucher.aggregate<{ _id: string; total: number }>([
+      { $match: { orgId, companyGuid } },
+      { $unwind: "$entries" },
+      { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
+    ]),
+  ]);
+
+  const movement = new Map<string, number>();
+  for (const s of sums) if (s._id) movement.set(s._id, s.total);
+
+  const known = new Set(ledgers.map((l) => l.name));
+  const orphanLedgerNames = [...movement.keys()].filter((n) => !known.has(n)).sort();
+
+  const mismatches: LedgerReconciliation[] = [];
+  let trialBalanceDelta = 0;
+  for (const l of ledgers) {
+    const derived = l.openingBalance + (movement.get(l.name) ?? 0);
+    trialBalanceDelta += derived;
+    const diff = derived - l.closingBalance;
+    if (Math.abs(diff) > EPSILON) {
+      mismatches.push({
+        name: l.name,
+        parent: l.parent,
+        derived,
+        tallyClosing: l.closingBalance,
+        diff,
+        ok: false,
+      });
+    }
+  }
+  // Sort worst-first so the UI can show the most telling offenders.
+  mismatches.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+
+  const balanced = Math.abs(trialBalanceDelta) <= EPSILON;
+  const ok = mismatches.length === 0 && orphanLedgerNames.length === 0 && balanced;
+
+  let reason: string | undefined;
+  if (!ok) {
+    const parts: string[] = [];
+    if (mismatches.length > 0)
+      parts.push(
+        `${mismatches.length} of ${ledgers.length} ledgers don't match Tally's balance ` +
+          `(this usually means transaction history is incomplete — run a Resync)`
+      );
+    if (orphanLedgerNames.length > 0)
+      parts.push(
+        `${orphanLedgerNames.length} ledger name(s) referenced by vouchers no longer ` +
+          `exist (possibly renamed in Tally)`
+      );
+    if (!balanced)
+      parts.push(`the book doesn't balance (Dr − Cr = ${trialBalanceDelta.toFixed(2)})`);
+    reason = parts.join("; ") + ".";
+  }
+
+  return {
+    ok,
+    ledgerCount: ledgers.length,
+    mismatches,
+    orphanLedgerNames,
+    trialBalanceDelta,
+    balanced,
+    reason,
+  };
+}

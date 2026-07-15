@@ -2,7 +2,10 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { bankBook, listBankLedgerNamesByNature } from "@/lib/repo/statements";
+import { parseDateRange, describeRange } from "@/lib/date-range";
+import { resolveReportScope } from "@/lib/repo/report-scope";
 import { ReportShell } from "@/components/reports/report-shell";
+import { BlockedNotice } from "@/components/reports/blocked-notice";
 import { BookTable } from "@/components/reports/book-table";
 import { FilterSelect } from "@/components/reports/filter-select";
 import { Pagination } from "@/components/pagination";
@@ -12,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function BankBookPage({
   searchParams,
 }: {
-  searchParams: Promise<{ bank?: string; page?: string }>;
+  searchParams: Promise<{ bank?: string; page?: string; from?: string; to?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -38,18 +41,33 @@ export default async function BankBookPage({
   const limit = 25;
   const skip = (currentPage - 1) * limit;
 
+  const range = parseDateRange(resolvedSearchParams);
+  const scope = await resolveReportScope(tenant.orgId, active.companyGuid, range);
+  const subtitle = `${active.companyName}${
+    range.filtered ? ` · ${describeRange(range)}` : ""
+  }`;
+
+  if (scope.status === "blocked") {
+    return (
+      <ReportShell title="Bank Book" subtitle={subtitle}>
+        <BlockedNotice reason={scope.reason} />
+      </ReportShell>
+    );
+  }
+
   const { openingBalance, rows, total, closingBalance } = await bankBook(
     tenant.orgId,
     active.companyGuid,
     filterLedger,
     limit,
-    skip
+    skip,
+    scope.period
   );
 
   return (
     <ReportShell
       title="Bank Book"
-      subtitle={active.companyName}
+      subtitle={subtitle}
     >
       <div className="mb-4 flex items-center justify-end">
         <FilterSelect

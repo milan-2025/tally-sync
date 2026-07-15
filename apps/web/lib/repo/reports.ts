@@ -3,10 +3,16 @@ import type {
   LedgerView,
   OutstandingView,
   OverviewSummary,
+  OverviewResult,
 } from "@tally-sync/shared";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Ledger, Voucher, SyncState } from "@/lib/models";
 import { loadGroupClassifier } from "@/lib/repo/groups";
+import {
+  computeBalanceMap,
+  computeMovementMap,
+  reconcileBalances,
+} from "@/lib/repo/postings";
 
 /**
  * Tenant-scoped READ access. Every function injects `orgId` into its query.
@@ -24,6 +30,8 @@ export interface ListLedgersOptions {
   search?: string;
   limit?: number;
   skip?: number;
+  /** Show each ledger's balance as at this date instead of Tally's live snapshot. */
+  asOf?: Date;
 }
 
 export async function listLedgers(
@@ -36,7 +44,7 @@ export async function listLedgers(
   if (opts.search && opts.search.trim()) {
     filter.name = { $regex: escapeRegex(opts.search.trim()), $options: "i" };
   }
-  const [docs, total] = await Promise.all([
+  const [docs, total, asAt] = await Promise.all([
     Ledger.find(filter)
       .select("tallyGuid name parent closingBalance openingBalance updatedAt")
       .sort({ name: 1 })
@@ -44,9 +52,17 @@ export async function listLedgers(
       .limit(opts.limit ?? 500)
       .lean(),
     Ledger.countDocuments(filter),
+    opts.asOf
+      ? computeBalanceMap(tenantId, companyGuid, opts.asOf)
+      : Promise.resolve(null),
   ]);
 
-  return { data: docs.map(toLedgerView), total };
+  const data = docs.map(toLedgerView);
+  if (asAt) {
+    // Restate the closing balance as at the requested date.
+    for (const d of data) d.closingBalance = asAt.get(d.name) ?? 0;
+  }
+  return { data, total };
 }
 
 /** Names of ledgers of a given nature (e.g. payable = suppliers), sorted. */
@@ -115,20 +131,29 @@ export async function listVouchersForParty(
   };
 }
 
+/** Outstanding receivables/payables, as at `asOf` (or live from Tally's snapshot). */
 export async function listOutstandings(
   tenantId: string,
   companyGuid: string,
   kind: "receivable" | "payable",
   limit = 500,
-  skip = 0
+  skip = 0,
+  asOf?: Date
 ): Promise<{ data: OutstandingView[]; total: number; totalAmount: number }> {
   await connectToDatabase();
   const orgId = oid(tenantId);
-  const [classifier, docs] = await Promise.all([
+  // When restating as at a date we must consider every ledger, not just those with a
+  // non-zero balance *now* — a party settled since then still owed money back then.
+  const [classifier, docs, asAt] = await Promise.all([
     loadGroupClassifier(tenantId, companyGuid),
-    Ledger.find({ orgId, companyGuid, closingBalance: { $ne: 0 } })
+    Ledger.find(
+      asOf
+        ? { orgId, companyGuid }
+        : { orgId, companyGuid, closingBalance: { $ne: 0 } }
+    )
       .select("tallyGuid name parent closingBalance updatedAt")
       .lean(),
+    asOf ? computeBalanceMap(tenantId, companyGuid, asOf) : Promise.resolve(null),
   ]);
 
   const rows = docs
@@ -137,9 +162,10 @@ export async function listOutstandings(
       tallyGuid: d.tallyGuid,
       name: d.name,
       parent: d.parent,
-      amount: d.closingBalance,
+      amount: asAt ? asAt.get(d.name) ?? 0 : d.closingBalance,
       updatedAt: d.updatedAt.toISOString(),
-    }));
+    }))
+    .filter((r) => Math.round(r.amount * 100) !== 0);
   rows.sort((a, b) => (kind === "receivable" ? b.amount - a.amount : a.amount - b.amount));
   
   const totalAmount = rows.reduce((sum, r) => sum + r.amount, 0);
@@ -151,22 +177,56 @@ export async function listOutstandings(
   };
 }
 
+/**
+ * Dashboard summary.
+ *
+ * Two modes:
+ *  - **Unfiltered (no date range)** — balances come straight from Tally's snapshot
+ *    (`Ledger.closingBalance`), exactly as before. Tally is the master here, so the
+ *    default view can never contradict it. Period activity defaults to *today*.
+ *  - **Filtered (a date range given)** — Tally's snapshot only knows "now", so
+ *    balances are derived from postings as at the range end, and income/expense from
+ *    movement within the range. Derived figures are served ONLY if `reconcileBalances`
+ *    proves our postings tie out to Tally; otherwise we return `blocked` and the caller
+ *    shows the reason instead of a wrong number.
+ *
+ * Each bound defaults independently: a `from` with no `to` means "from X until now",
+ * NOT "today" (which is what the old `if (!start || !end)` reset produced).
+ */
 export async function getOverview(
   tenantId: string,
   companyGuid: string,
   startDate?: Date,
   endDate?: Date
-): Promise<OverviewSummary> {
+): Promise<OverviewResult> {
   await connectToDatabase();
   const orgId = oid(tenantId);
 
-  let start = startDate;
-  let end = endDate;
-  
-  if (!start || !end) {
+  const dateFiltered = !!(startDate || endDate);
+
+  let start: Date;
+  let end: Date;
+  if (dateFiltered) {
+    // Independent defaults — a one-sided range stays one-sided.
+    start = startDate ?? new Date(0);
+    end = endDate ?? new Date();
+  } else {
+    // Unfiltered default: today's activity (unchanged behaviour).
     const todayStr = new Date().toISOString().slice(0, 10);
     start = new Date(`${todayStr}T00:00:00.000Z`);
     end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  }
+
+  // Gate: never derive from postings we haven't proven against Tally.
+  if (dateFiltered) {
+    const recon = await reconcileBalances(tenantId, companyGuid);
+    if (!recon.ok) {
+      return {
+        status: "blocked",
+        reason: recon.reason ?? "Postings do not reconcile with Tally.",
+        mismatches: recon.mismatches.length,
+      };
+    }
   }
 
   const [classifier, ledgers, periodVouchers, ledgerCount, voucherCount, sync] =
@@ -183,6 +243,15 @@ export async function getOverview(
       SyncState.find({ orgId, companyGuid }).sort({ lastSyncedAt: -1 }).limit(1).lean(),
     ]);
 
+  // Filtered: balances as at the range end, and P&L from movement in the range.
+  // (Reconciliation passed above, so these provably tie out to Tally.)
+  const asAtBalance = dateFiltered
+    ? await computeBalanceMap(tenantId, companyGuid, end)
+    : null;
+  const periodMovement = dateFiltered
+    ? await computeMovementMap(tenantId, companyGuid, start, end)
+    : null;
+
   // Classify every ledger by nature and accumulate. Balances are Dr-positive.
   let cash = 0;
   let bank = 0;
@@ -193,7 +262,11 @@ export async function getOverview(
   const expenseLedgers = new Set<string>(); // lowercased names, for line-item lookup
   for (const d of ledgers) {
     const nature = classifier.natureOf(d.parent);
-    const cb = d.closingBalance;
+    // Balance-sheet natures are "as at" a date → cumulative balance.
+    // P&L natures are a flow → movement WITHIN the period, not a cumulative total.
+    // Unfiltered, both fall back to Tally's snapshot (behaviour unchanged).
+    const cb = asAtBalance ? asAtBalance.get(d.name) ?? 0 : d.closingBalance;
+    const mv = periodMovement ? periodMovement.get(d.name) ?? 0 : d.closingBalance;
     switch (nature) {
       case "cash":
         cash += cb;
@@ -202,10 +275,10 @@ export async function getOverview(
         bank += cb;
         break;
       case "income":
-        income += -cb; // income ledgers are Cr (negative) → positive figure
+        income += -mv; // income ledgers are Cr (negative) → positive figure
         break;
       case "expense":
-        expense += cb;
+        expense += mv;
         expenseLedgers.add(d.name.trim().toLowerCase());
         break;
       case "receivable":
@@ -251,24 +324,29 @@ export async function getOverview(
   const totalPayables = payables.reduce((s, r) => s + Math.abs(r.amount), 0);
 
   return {
-    cash,
-    bank,
-    cashAndBank: cash + bank,
-    totalReceivables,
-    totalPayables,
-    todaySales: periodSales,
-    todayPurchases: periodPurchases,
-    todayExpenses: periodExpenses,
-    income,
-    expense,
-    profitLoss: income - expense,
-    ledgerCount,
-    voucherCount,
-    lastSyncedAt: sync[0]?.lastSyncedAt?.toISOString() ?? null,
-    topReceivables: receivables.slice(0, 5),
-    topPayables: payables
-      .map((p) => ({ ...p, amount: Math.abs(p.amount) }))
-      .slice(0, 5),
+    status: "ok",
+    summary: {
+      cash,
+      bank,
+      cashAndBank: cash + bank,
+      totalReceivables,
+      totalPayables,
+      periodSales,
+      periodPurchases,
+      periodExpenses,
+      income,
+      expense,
+      profitLoss: income - expense,
+      ledgerCount,
+      voucherCount,
+      lastSyncedAt: sync[0]?.lastSyncedAt?.toISOString() ?? null,
+      topReceivables: receivables.slice(0, 5),
+      topPayables: payables
+        .map((p) => ({ ...p, amount: Math.abs(p.amount) }))
+        .slice(0, 5),
+      dateFiltered,
+      asOf: dateFiltered ? end.toISOString().slice(0, 10) : null,
+    },
   };
 }
 

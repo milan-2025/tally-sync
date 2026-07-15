@@ -3,7 +3,7 @@
 import { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { TopLoader } from "@/components/top-loader";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
   LayoutDashboard,
@@ -34,6 +34,7 @@ import {
   CompanySwitcher,
   type SwitcherCompany,
 } from "@/components/company-switcher";
+import { DateRangeFilter } from "@/components/date-range-filter";
 import {
   Sheet,
   SheetContent,
@@ -68,6 +69,16 @@ const NAV: { href: string; label: string; icon: typeof Wallet; cap: Capability }
   { href: "/team", label: "Team", icon: Shield, cap: "admin" },
 ];
 
+/**
+ * Pages driven by the global date filter. Everything else (Team, Audit, Connectors,
+ * Backup, Masters, data entry) is not time-scoped, so the control is hidden there and
+ * the range isn't appended to their nav links.
+ */
+const DATE_FILTERED_PREFIXES = ["/dashboard", "/reports", "/ledgers", "/outstandings"];
+
+const SHOWS_DATE_FILTER = (path: string) =>
+  DATE_FILTERED_PREFIXES.some((p) => path === p || path.startsWith(p + "/"));
+
 function Logo({ compact }: { compact?: boolean }) {
   return (
     <Link
@@ -93,16 +104,32 @@ function NavLinks({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  // Carry the global date filter across navigation. Without this the sidebar's bare
+  // hrefs drop ?from/?to on every click and the filter wouldn't actually be global.
+  const range = new URLSearchParams();
+  const from = searchParams.get("from");
+  const to = searchParams.get("to");
+  if (from) range.set("from", from);
+  if (to) range.set("to", to);
+  const rangeQs = range.toString();
+
   return (
     <nav className="flex flex-col gap-1">
       {NAV.filter((item) => can(role, item.cap)).map((item) => {
         const active =
           pathname === item.href || pathname.startsWith(item.href + "/");
         const Icon = item.icon;
+        // Only data pages care about the range; don't litter the others.
+        const href =
+          rangeQs && SHOWS_DATE_FILTER(item.href)
+            ? `${item.href}?${rangeQs}`
+            : item.href;
         return (
           <Link
             key={item.href}
-            href={item.href}
+            href={href}
             onClick={() => onNavigate?.()}
             title={collapsed ? item.label : undefined}
             className={cn(
@@ -186,6 +213,8 @@ export function AppShell({
 }) {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const pathname = usePathname();
+  const showDateFilter = SHOWS_DATE_FILTER(pathname);
 
   // Restore + persist the collapsed preference (client-only).
   useEffect(() => {
@@ -288,6 +317,15 @@ export function AppShell({
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {/* The global date filter — one control drives the dashboard and every
+              report. Only shown on time-scoped pages (see DATE_FILTERED_PREFIXES). */}
+          {showDateFilter && (
+            <div className="mb-5 flex flex-wrap items-center justify-end gap-2 border-b pb-4">
+              <Suspense fallback={null}>
+                <DateRangeFilter />
+              </Suspense>
+            </div>
+          )}
           {children}
         </main>
       </div>
