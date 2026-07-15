@@ -313,12 +313,35 @@ export interface OverviewSummary {
   asOf: string | null;
 }
 
+/** One ledger whose derived balance disagrees with Tally's — shown for diagnosis. */
+export interface LedgerMismatch {
+  name: string;
+  parent: string;
+  /** openingBalance + Σ(our vouchers) */
+  derived: number;
+  /** What Tally reports. */
+  tallyClosing: number;
+  /** derived − tallyClosing. */
+  diff: number;
+}
+
+/** Why derived figures are unavailable, with enough detail to find the cause. */
+export interface ReconciliationDiagnostics {
+  reason: string;
+  /** Worst-first; may be truncated for display. */
+  mismatches: LedgerMismatch[];
+  /** Voucher lines pointing at ledgers that no longer exist (e.g. renamed). */
+  orphanLedgerNames: string[];
+  /** Total ledgers checked, for "16 of 168" context. */
+  ledgerCount: number;
+}
+
 /**
  * Result of `getOverview`. A discriminated union so the date-filtered path CANNOT
  * render figures we haven't proven: when our postings don't reconcile with Tally
- * the caller gets `blocked` (with a reason) instead of numbers. Fail closed by
+ * the caller gets `blocked` (with diagnostics) instead of numbers. Fail closed by
  * construction — see `reconcileBalances`.
  */
 export type OverviewResult =
   | { status: "ok"; summary: OverviewSummary }
-  | { status: "blocked"; reason: string; mismatches: number };
+  | ({ status: "blocked" } & ReconciliationDiagnostics);

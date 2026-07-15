@@ -36,7 +36,12 @@ export default async function ExpenseReportPage({
   if (scope?.status === "blocked") {
     return (
       <ReportShell title="Expense Report" subtitle={subtitle}>
-        <BlockedNotice reason={scope.reason} />
+        <BlockedNotice
+          reason={scope.reason}
+          mismatches={scope.mismatches}
+          orphanLedgerNames={scope.orphanLedgerNames}
+          ledgerCount={scope.ledgerCount}
+        />
       </ReportShell>
     );
   }

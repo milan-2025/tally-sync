@@ -1,5 +1,9 @@
 import { reconcileBalances } from "@/lib/repo/postings";
 import type { DateRange } from "@/lib/date-range";
+import type { ReconciliationDiagnostics } from "@tally-sync/shared";
+
+/** Cap the detail we ship to the browser; reconcileBalances sorts worst-first. */
+const MAX_SHOWN_MISMATCHES = 50;
 
 /**
  * Resolves the global date filter into a *scope* for reports, and enforces the
@@ -34,11 +38,7 @@ export type ReportScope =
       period: { start: Date; end: Date };
       filtered: true;
     }
-  | {
-      status: "blocked";
-      reason: string;
-      mismatches: number;
-    };
+  | ({ status: "blocked" } & ReconciliationDiagnostics);
 
 export async function resolveReportScope(
   tenantId: string,
@@ -54,7 +54,9 @@ export async function resolveReportScope(
     return {
       status: "blocked",
       reason: recon.reason ?? "Postings do not reconcile with Tally.",
-      mismatches: recon.mismatches.length,
+      mismatches: recon.mismatches.slice(0, MAX_SHOWN_MISMATCHES),
+      orphanLedgerNames: recon.orphanLedgerNames.slice(0, MAX_SHOWN_MISMATCHES),
+      ledgerCount: recon.ledgerCount,
     };
   }
 

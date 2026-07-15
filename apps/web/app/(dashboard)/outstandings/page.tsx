@@ -37,7 +37,12 @@ export default async function OutstandingsPage({
     return (
       <div className="space-y-6">
         {header}
-        <BlockedNotice reason={scope.reason} />
+        <BlockedNotice
+          reason={scope.reason}
+          mismatches={scope.mismatches}
+          orphanLedgerNames={scope.orphanLedgerNames}
+          ledgerCount={scope.ledgerCount}
+        />
       </div>
     );
   }

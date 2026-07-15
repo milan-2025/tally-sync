@@ -12,7 +12,6 @@ import {
   TrendingDown,
   RefreshCw,
   Inbox,
-  AlertTriangle,
 } from "lucide-react";
 import { getSessionTenant } from "@/lib/tenant";
 import { getOverview } from "@/lib/repo/reports";
@@ -68,7 +67,12 @@ export default async function OverviewPage(
             Key balances synced from TallyPrime.
           </p>
         </div>
-        <BlockedNotice reason={result.reason} />
+        <BlockedNotice
+          reason={result.reason}
+          mismatches={result.mismatches}
+          orphanLedgerNames={result.orphanLedgerNames}
+          ledgerCount={result.ledgerCount}
+        />
       </div>
     );
   }

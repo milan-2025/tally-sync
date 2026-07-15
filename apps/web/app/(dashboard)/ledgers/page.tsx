@@ -47,7 +47,12 @@ export default async function LedgersPage({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Ledgers</h1>
         </div>
-        <BlockedNotice reason={scope.reason} />
+        <BlockedNotice
+          reason={scope.reason}
+          mismatches={scope.mismatches}
+          orphanLedgerNames={scope.orphanLedgerNames}
+          ledgerCount={scope.ledgerCount}
+        />
       </div>
     );
   }

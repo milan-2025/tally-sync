@@ -36,7 +36,12 @@ export default async function OutstandingReportPage({
   if (scope?.status === "blocked") {
     return (
       <ReportShell title="Outstandings" subtitle={subtitle}>
-        <BlockedNotice reason={scope.reason} />
+        <BlockedNotice
+          reason={scope.reason}
+          mismatches={scope.mismatches}
+          orphanLedgerNames={scope.orphanLedgerNames}
+          ledgerCount={scope.ledgerCount}
+        />
       </ReportShell>
     );
   }

@@ -36,7 +36,12 @@ export default async function CashBookPage({
   if (scope?.status === "blocked") {
     return (
       <ReportShell title="Cash Book" subtitle={subtitle}>
-        <BlockedNotice reason={scope.reason} />
+        <BlockedNotice
+          reason={scope.reason}
+          mismatches={scope.mismatches}
+          orphanLedgerNames={scope.orphanLedgerNames}
+          ledgerCount={scope.ledgerCount}
+        />
       </ReportShell>
     );
   }

@@ -224,7 +224,9 @@ export async function getOverview(
       return {
         status: "blocked",
         reason: recon.reason ?? "Postings do not reconcile with Tally.",
-        mismatches: recon.mismatches.length,
+        mismatches: recon.mismatches.slice(0, 50),
+        orphanLedgerNames: recon.orphanLedgerNames.slice(0, 50),
+        ledgerCount: recon.ledgerCount,
       };
     }
   }

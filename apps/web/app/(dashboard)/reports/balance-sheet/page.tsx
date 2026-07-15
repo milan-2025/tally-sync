@@ -31,7 +31,12 @@ export default async function BalanceSheetPage({
   if (scope?.status === "blocked") {
     return (
       <ReportShell title="Balance Sheet" subtitle={subtitle}>
-        <BlockedNotice reason={scope.reason} />
+        <BlockedNotice
+          reason={scope.reason}
+          mismatches={scope.mismatches}
+          orphanLedgerNames={scope.orphanLedgerNames}
+          ledgerCount={scope.ledgerCount}
+        />
       </ReportShell>
     );
   }

@@ -36,7 +36,12 @@ export default async function SalesReportPage({
   if (scope?.status === "blocked") {
     return (
       <ReportShell title="Sales Report" subtitle={subtitle}>
-        <BlockedNotice reason={scope.reason} />
+        <BlockedNotice
+          reason={scope.reason}
+          mismatches={scope.mismatches}
+          orphanLedgerNames={scope.orphanLedgerNames}
+          ledgerCount={scope.ledgerCount}
+        />
       </ReportShell>
     );
   }

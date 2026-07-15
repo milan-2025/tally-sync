@@ -51,7 +51,12 @@ export default async function GstReportPage({
         title="GST Report"
         subtitle={`${active.companyName} · ${describeRange(range)}`}
       >
-        <BlockedNotice reason={scope.reason} />
+        <BlockedNotice
+          reason={scope.reason}
+          mismatches={scope.mismatches}
+          orphanLedgerNames={scope.orphanLedgerNames}
+          ledgerCount={scope.ledgerCount}
+        />
       </ReportShell>
     );
   }
