@@ -196,43 +196,70 @@ async function syncCompany(
   const firstVoucherSync = cstate.voucherAlterId === 0;
 
   if (firstVoucherSync) {
+    /** Fetch one date window and push it, advancing the watermark. Returns the count. */
+    const fetchWindow = async (from: Date, to: Date): Promise<number> => {
+      const batch = await source.listVouchers(
+        company.name,
+        tallyDate(from),
+        tallyDate(to),
+        0
+      );
+      if (batch.length === 0) return 0;
+      const maxAlterId = Math.max(0, ...batch.map((v) => v.alterId));
+      const res = await pushBatch(cfg, {
+        companyGuid: company.guid,
+        companyName: company.name,
+        entityType: "voucher",
+        records: batch,
+        maxAlterId,
+      });
+      cstate.voucherAlterId = Math.max(cstate.voucherAlterId, maxAlterId);
+      logger.info(
+        {
+          company: company.name,
+          pushed: batch.length,
+          ...res,
+          window: `${tallyDate(from)}–${tallyDate(to)}`,
+        },
+        "Synced vouchers (chunk)"
+      );
+      return batch.length;
+    };
+
     // Initial sync: fetch in 1-year chunks starting from books beginning
     let currentStart = company.startingFrom ? new Date(
       `${company.startingFrom.slice(0, 4)}-${company.startingFrom.slice(4, 6)}-${company.startingFrom.slice(6, 8)}T00:00:00Z`
     ) : new Date("2000-01-01T00:00:00Z");
-    
+
     if (isNaN(currentStart.getTime())) currentStart = new Date("2000-01-01T00:00:00Z");
 
     const end = new Date();
-    
+
     while (currentStart <= end) {
       const currentEnd = new Date(currentStart);
       currentEnd.setFullYear(currentEnd.getFullYear() + 1);
-      
-      const allVouchers = await source.listVouchers(
-        company.name,
-        tallyDate(currentStart),
-        tallyDate(currentEnd > end ? end : currentEnd),
-        0
+
+      totalNewVouchers += await fetchWindow(
+        currentStart,
+        currentEnd > end ? end : currentEnd
       );
 
-      if (allVouchers.length > 0) {
-        const maxAlterId = Math.max(0, ...allVouchers.map((v) => v.alterId));
-        const res = await pushBatch(cfg, {
-          companyGuid: company.guid,
-          companyName: company.name,
-          entityType: "voucher",
-          records: allVouchers,
-          maxAlterId,
-        });
-        cstate.voucherAlterId = Math.max(cstate.voucherAlterId, maxAlterId);
-        logger.info({ company: company.name, pushed: allVouchers.length, ...res, chunkStart: tallyDate(currentStart) }, "Synced vouchers (chunk)");
-        totalNewVouchers += allVouchers.length;
-      }
-      
       currentStart = currentEnd;
-      currentStart.setDate(currentStart.getDate() + 1); 
+      currentStart.setDate(currentStart.getDate() + 1);
     }
+
+    // Post-dated vouchers (post-dated cheques, scheduled entries, or a mistyped
+    // future year) live BEYOND today. They must be fetched, because we ask Tally for
+    // each ledger's ClosingBalance with SVTODATE=20991231 — so Tally's balance counts
+    // them while our postings would not, leaving those ledgers permanently
+    // unreconciled. The delta pass can't rescue them either: their AlterId is below
+    // the watermark this backfill sets. One extra request covers all of them.
+    const tomorrow = new Date(end);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    totalNewVouchers += await fetchWindow(
+      tomorrow,
+      new Date("2099-12-31T00:00:00Z")
+    );
   } else {
     // Delta sync: fetch all time, but filtered natively by Tally using AlterId
     const allVouchers = await source.listVouchers(
