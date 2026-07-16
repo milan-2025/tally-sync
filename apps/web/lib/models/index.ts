@@ -68,6 +68,10 @@ export interface DeviceDoc {
   revokedAt: Date | null;
   /** Set when the dashboard requests a full resync; the connector acts on it once. */
   resyncRequestedAt: Date | null;
+  /** Live progress the connector posts during a resync (stage + counts). */
+  resyncProgress: unknown | null;
+  /** Set when the connector finishes a requested resync — drives "Completed ✓". */
+  resyncCompletedAt: Date | null;
   /**
    * Set when the dashboard requests a Tally diagnostic. Same one-shot pattern as
    * resync: the connector notices it's newer than its acked value, runs the probe
@@ -88,6 +92,8 @@ const DeviceSchema = new Schema<DeviceDoc>({
   lastSeenAt: { type: Date, default: null },
   revokedAt: { type: Date, default: null },
   resyncRequestedAt: { type: Date, default: null },
+  resyncProgress: { type: Schema.Types.Mixed, default: null },
+  resyncCompletedAt: { type: Date, default: null },
   diagnosticRequestedAt: { type: Date, default: null },
   diagnosticReport: { type: String, default: null },
   diagnosticAt: { type: Date, default: null },

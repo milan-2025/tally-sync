@@ -168,6 +168,29 @@ export interface CompaniesReportResponse {
   diagnosticRequestedAt: string | null;
 }
 
+/**
+ * Live progress the connector posts during a resync so the dashboard can show a bar.
+ *
+ * A resync re-loads the whole book, which takes minutes on large companies. Precise
+ * percentages aren't possible (Tally returns all vouchers in one response, so the
+ * total is unknown until it arrives), so this is STAGE-based with live counts.
+ */
+export interface ResyncProgress {
+  /** starting → (per company) accounts → transactions → done. */
+  phase: "starting" | "accounts" | "transactions" | "done";
+  /** Company currently being synced. */
+  company: string;
+  /** 1-based index of `company` within this resync, and the total. */
+  companyIndex: number;
+  companyCount: number;
+  /** Running totals pushed so far, for the text under the bar. */
+  ledgers: number;
+  vouchers: number;
+  /** Overall 0..1 fraction the connector computes, for a simple determinate bar. */
+  fraction: number;
+  updatedAt: string;
+}
+
 // --- Write-back / command queue (Phase A) ---
 
 /** The vouchers the app can create (all balanced ledger entries). */

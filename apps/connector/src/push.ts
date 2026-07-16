@@ -9,6 +9,7 @@ import type {
   LedgerDTO,
   VoucherDTO,
   PushPayload,
+  ResyncProgress,
 } from "@tally-sync/shared";
 import type { Config } from "./config.js";
 import { logger } from "./logger.js";
@@ -142,6 +143,24 @@ export async function uploadDiagnostic(
       "Could not upload the diagnostic report (continuing)"
     );
     return false;
+  }
+}
+
+/**
+ * Post live resync progress so the dashboard can render a bar. Best-effort: a failure
+ * here must never interrupt the resync itself.
+ */
+export async function uploadResyncProgress(
+  cfg: Config,
+  progress: ResyncProgress
+): Promise<void> {
+  try {
+    await axios.post(`${cfg.apiBaseUrl}/api/devices/resync-progress`, progress, {
+      headers: { Authorization: `Bearer ${cfg.deviceToken}` },
+      timeout: 15_000,
+    });
+  } catch {
+    /* progress is cosmetic — ignore upload failures */
   }
 }
 

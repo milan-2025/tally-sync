@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Device } from "@/lib/models";
+import type { ResyncProgress } from "@tally-sync/shared";
 
 /** Tenant-scoped device management for the Connectors settings page. */
 
@@ -14,6 +15,8 @@ export interface DeviceView {
   lastSeenAt: string | null;
   revokedAt: string | null;
   resyncRequestedAt: string | null;
+  resyncProgress: ResyncProgress | null;
+  resyncCompletedAt: string | null;
   diagnosticRequestedAt: string | null;
   diagnosticReport: string | null;
   diagnosticAt: string | null;
@@ -31,6 +34,8 @@ export async function listDevices(tenantId: string): Promise<DeviceView[]> {
     lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
     revokedAt: d.revokedAt?.toISOString() ?? null,
     resyncRequestedAt: d.resyncRequestedAt?.toISOString() ?? null,
+    resyncProgress: (d.resyncProgress as ResyncProgress | null) ?? null,
+    resyncCompletedAt: d.resyncCompletedAt?.toISOString() ?? null,
     diagnosticRequestedAt: d.diagnosticRequestedAt?.toISOString() ?? null,
     diagnosticReport: d.diagnosticReport ?? null,
     diagnosticAt: d.diagnosticAt?.toISOString() ?? null,
@@ -50,9 +55,55 @@ export async function requestResync(
   await connectToDatabase();
   const res = await Device.updateOne(
     { _id: oid(deviceId), orgId: oid(tenantId), revokedAt: null },
-    { $set: { resyncRequestedAt: new Date() } }
+    // Clear any previous progress/completion so the UI starts a fresh bar.
+    {
+      $set: {
+        resyncRequestedAt: new Date(),
+        resyncProgress: null,
+        resyncCompletedAt: null,
+      },
+    }
   );
   return res.modifiedCount > 0;
+}
+
+/** Connector posts live resync progress here; `done` also stamps completion. */
+export async function saveResyncProgress(
+  tenantId: string,
+  deviceId: string,
+  progress: ResyncProgress
+): Promise<boolean> {
+  await connectToDatabase();
+  const set: Record<string, unknown> = { resyncProgress: progress };
+  if (progress.phase === "done") set.resyncCompletedAt = new Date();
+  const res = await Device.updateOne(
+    { _id: oid(deviceId), orgId: oid(tenantId) },
+    { $set: set }
+  );
+  return res.matchedCount > 0;
+}
+
+/** Lightweight status for the dashboard's resync poll. */
+export async function getDeviceResyncStatus(
+  tenantId: string,
+  deviceId: string
+): Promise<{
+  resyncRequestedAt: string | null;
+  resyncProgress: ResyncProgress | null;
+  resyncCompletedAt: string | null;
+  lastSeenAt: string | null;
+} | null> {
+  await connectToDatabase();
+  const d = await Device.findOne({ _id: oid(deviceId), orgId: oid(tenantId) })
+    .select("resyncRequestedAt resyncProgress resyncCompletedAt lastSeenAt")
+    .lean();
+  if (!d) return null;
+  return {
+    resyncRequestedAt: d.resyncRequestedAt?.toISOString() ?? null,
+    resyncProgress: (d.resyncProgress as ResyncProgress | null) ?? null,
+    resyncCompletedAt: d.resyncCompletedAt?.toISOString() ?? null,
+    lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
+  };
 }
 
 /** Read the pending resync request timestamp for a device (connector side). */

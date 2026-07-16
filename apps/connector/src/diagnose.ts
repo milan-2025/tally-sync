@@ -30,42 +30,42 @@ export async function probeVoucherFetch(
   const lines: string[] = [];
   const say = (s: string) => lines.push(s);
   const countTag = (s: string, re: RegExp) => (s.match(re) || []).length;
-
-  const startYear = startingFrom
-    ? Number(startingFrom.slice(0, 4))
-    : new Date().getFullYear() - 1;
-  const endYear = new Date().getFullYear();
+  // Count vouchers whose ledger-entry list is EMPTY (a `<VOUCHER ...></VOUCHER>` or
+  // `<VOUCHER .../>` with no ALLLEDGERENTRIES inside) — that's the "hollow" symptom.
+  const hollowCount = (xml: string) => {
+    const total = countTag(xml, /<VOUCHER[ >]/g);
+    const withLines = countTag(xml, /<ALLLEDGERENTRIES\.LIST/g);
+    // Entries are 1:many with vouchers, so this is a proxy, but "withLines === 0 while
+    // total > 0" cleanly identifies the all-hollow case.
+    return { total, entryTags: withLines };
+  };
 
   say(`Company: ${companyName}`);
   say(`Books start: ${startingFrom ?? "(unknown)"}`);
   say("");
-  say("Which request returns ledger entries, per financial year?");
-  say("  vouchers>0 entries=0  -> hollow (the bug)");
-  say("  vouchers=0            -> nothing returned");
-  say("  vouchers>0 entries>0  -> this one works");
-  say("");
-  say("NOTE: if every row shows the SAME voucher count, Tally is ignoring the date");
-  say("window and returning the whole book — entries then depend on the period that");
-  say("is LOADED in Tally, not on what we ask for.");
-  say("");
-  say("  window       request      vouchers  entries");
 
-  for (let y = startYear; y <= endYear; y++) {
-    const from = `${y}0401`;
-    const to = `${y + 1}0331`;
-    const label = `FY${y}-${String(y + 1).slice(2)}`;
-    try {
-      const coll = await client.rawVouchers(companyName, from, to, 0);
-      say(
-        `  ${label.padEnd(12)} collection   ${String(countTag(coll, /<VOUCHER[ >]/g)).padStart(8)}  ${String(countTag(coll, /<ALLLEDGERENTRIES\.LIST/g)).padStart(7)}`
-      );
-      const day = await client.rawDayBook(companyName, from, to);
-      say(
-        `  ${label.padEnd(12)} day book     ${String(countTag(day, /<VOUCHER[ >]/g)).padStart(8)}  ${String(countTag(day, /<ALLLEDGERENTRIES\.LIST/g)).padStart(7)}`
-      );
-    } catch (err) {
-      say(`  ${label.padEnd(12)} ERROR: ${(err as Error).message}`);
+  try {
+    // The collection ignores the date window and returns the whole book, so one call
+    // is enough. What matters is whether ledger entries come back at all.
+    const xml = await client.rawVouchers(companyName, "19800401", "20991231", 0);
+    const { total, entryTags } = hollowCount(xml);
+    say(`Vouchers returned (whole book): ${total}`);
+    say(`Ledger-entry blocks present:    ${entryTags}`);
+    say("");
+    if (total > 0 && entryTags === 0) {
+      say("=> HOLLOW: vouchers came back with NO ledger entries.");
+      say("   Cause: the period LOADED in Tally doesn't cover this data.");
+      say("   Fix:   in Tally, Alt+F2 (Change Period) → set From = books start,");
+      say(`          To = today or later (books start ${startingFrom ?? "?"}), then Resync.`);
+    } else if (total > 0) {
+      say("=> OK: vouchers came back WITH ledger entries. A Resync will import them.");
+    } else {
+      say("=> Tally returned no vouchers for this company (is it loaded?).");
     }
+  } catch (err) {
+    say(`ERROR probing vouchers: ${(err as Error).message}`);
+    say("(If this is a timeout, the book is large — the connector now allows up to");
+    say(" 10 minutes; installing the latest connector resolves the old 30s limit.)");
   }
   return lines.join("\n");
 }

@@ -43,6 +43,14 @@ const parser = new XMLParser({
 
 export class TallyUnreachableError extends Error {}
 
+/**
+ * Read timeout for Tally exports. Must be generous: the Voucher collection IGNORES
+ * SVFROMDATE/SVTODATE and returns the ENTIRE book on every call, so a large company
+ * (thousands of vouchers, each with ledger lines) can take minutes to serialise. The
+ * old 30s limit made big-book backfills time out with zero vouchers fetched.
+ */
+const READ_TIMEOUT_MS = Number(process.env.TALLY_READ_TIMEOUT_MS || 600_000);
+
 export class TallyClient {
   constructor(private baseUrl: string) {}
 
@@ -50,8 +58,10 @@ export class TallyClient {
     try {
       const res = await axios.post(this.baseUrl, xml, {
         headers: { "Content-Type": "text/xml;charset=utf-8" },
-        timeout: 30_000,
+        timeout: READ_TIMEOUT_MS,
         responseType: "text",
+        maxContentLength: Infinity,
+        maxBodyLength: Infinity,
       });
       return parser.parse(res.data);
     } catch (err) {
@@ -230,8 +240,10 @@ export class TallyClient {
   private async rawPost(xml: string): Promise<string> {
     const res = await axios.post(this.baseUrl, xml, {
       headers: { "Content-Type": "text/xml;charset=utf-8" },
-      timeout: 30_000,
+      timeout: READ_TIMEOUT_MS,
       responseType: "text",
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity,
     });
     return typeof res.data === "string" ? res.data : String(res.data);
   }

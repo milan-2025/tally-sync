@@ -11,7 +11,12 @@ import type {
 import type { Config } from "./config.js";
 import type { ImportResult } from "./tally.js";
 import { logger } from "./logger.js";
-import { pushBatch, reportCompanies, uploadDiagnostic } from "./push.js";
+import {
+  pushBatch,
+  reportCompanies,
+  uploadDiagnostic,
+  uploadResyncProgress,
+} from "./push.js";
 import { TallyClient } from "./tally.js";
 import { probeVoucherFetch } from "./diagnose.js";
 import { getConfigDir } from "./store.js";
@@ -115,24 +120,28 @@ function companyState(state: LocalSyncState, guid: string): CompanySyncState {
   return cs;
 }
 
-function tallyDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}${m}${day}`;
-}
 
 /** Highest AlterID among a set of records (0 if none). */
 function maxAlterIdOf(records: { alterId: number }[]): number {
   return records.reduce((m, r) => Math.max(m, r.alterId || 0), 0);
 }
 
-/** Sync one company's ledgers + vouchers, advancing its watermarks in place. */
+/**
+ * Sync one company's ledgers + vouchers, advancing its watermarks in place.
+ *
+ * `onPhase` (optional) is called as each stage finishes so a resync can report live
+ * progress. It's only wired up during a dashboard-requested resync; normal cycles
+ * pass nothing and pay no cost.
+ */
 async function syncCompany(
   source: TallySource,
   cfg: Config,
   company: CompanyDTO,
-  cstate: CompanySyncState
+  cstate: CompanySyncState,
+  onPhase?: (
+    phase: "accounts" | "transactions",
+    counts: { ledgers: number; vouchers: number }
+  ) => Promise<void>
 ): Promise<{ groups: number; ledgers: number; vouchers: number }> {
   // --- Groups (delta by AlterID; used to classify ledgers by nature) ---
   const allGroups = await source.listGroups(company.name);
@@ -208,85 +217,60 @@ async function syncCompany(
     logger.warn({ company: company.name }, "Tally returned 0 ledgers for this company.");
   }
 
+  // Accounts (groups + ledgers) done; transactions next — the long part.
+  await onPhase?.("accounts", { ledgers: newLedgers.length, vouchers: 0 });
+
   // --- Vouchers (delta by AlterID, chunked by date on first run) ---
   let totalNewVouchers = 0;
   const firstVoucherSync = cstate.voucherAlterId === 0;
 
   if (firstVoucherSync) {
     /**
-     * Fetch one date window and push it, advancing the watermark.
+     * Initial backfill: ONE request for the whole book.
      *
-     * NOTE (unsolved): vouchers OUTSIDE the company's currently-loaded period come
-     * back from Tally without their ledger entries — the header (date/number/amount)
-     * arrives but `AllLedgerEntries` is empty, so derived balances for earlier years
-     * are wrong. Switching this to the Day Book report export was tried and was
-     * WORSE (it returned almost no vouchers at all), so we stay on the collection
-     * until `--diagnose` tells us which request actually returns out-of-period
-     * lines. The reconciliation gate keeps those balances hidden meanwhile.
+     * The Voucher collection IGNORES SVFROMDATE/SVTODATE and returns every voucher
+     * regardless of the window asked for (verified: two different year windows return
+     * an identical voucher count). So the old per-year loop wasn't chunking — it was
+     * re-fetching the entire book once per year, N times over, which for a large
+     * company blew past the request timeout and pulled nothing. A single wide-window
+     * request gets everything (including post-dated vouchers) in one pass.
+     *
+     * KNOWN LIMITATION (surfaced by the reconciliation gate, not hidden): Tally only
+     * fills in a voucher's ledger entries for vouchers inside the period currently
+     * LOADED in Tally. If the loaded period doesn't span the whole book, older
+     * vouchers arrive without lines. Widening the period in Tally (Alt+F2) before a
+     * resync is the current remedy; the gate refuses to show derived figures until
+     * they reconcile, so this never yields a wrong number.
      */
-    const fetchWindow = async (from: Date, to: Date): Promise<number> => {
-      const batch = await source.listVouchers(
-        company.name,
-        tallyDate(from),
-        tallyDate(to),
-        0
-      );
-      if (batch.length === 0) return 0;
-      const maxAlterId = Math.max(0, ...batch.map((v) => v.alterId));
+    const allVouchers = await source.listVouchers(
+      company.name,
+      "19800401",
+      "20991231",
+      0
+    );
+    if (allVouchers.length > 0) {
+      const maxAlterId = Math.max(0, ...allVouchers.map((v) => v.alterId));
       const res = await pushBatch(cfg, {
         companyGuid: company.guid,
         companyName: company.name,
         entityType: "voucher",
-        records: batch,
+        records: allVouchers,
         maxAlterId,
       });
       cstate.voucherAlterId = Math.max(cstate.voucherAlterId, maxAlterId);
+      const withEntries = allVouchers.filter((v) => v.entries?.length).length;
       logger.info(
         {
           company: company.name,
-          pushed: batch.length,
+          pushed: allVouchers.length,
+          withEntries,
+          hollow: allVouchers.length - withEntries,
           ...res,
-          window: `${tallyDate(from)}–${tallyDate(to)}`,
         },
-        "Synced vouchers (chunk)"
+        "Backfilled vouchers (whole book)"
       );
-      return batch.length;
-    };
-
-    // Initial sync: fetch in 1-year chunks starting from books beginning
-    let currentStart = company.startingFrom ? new Date(
-      `${company.startingFrom.slice(0, 4)}-${company.startingFrom.slice(4, 6)}-${company.startingFrom.slice(6, 8)}T00:00:00Z`
-    ) : new Date("2000-01-01T00:00:00Z");
-
-    if (isNaN(currentStart.getTime())) currentStart = new Date("2000-01-01T00:00:00Z");
-
-    const end = new Date();
-
-    while (currentStart <= end) {
-      const currentEnd = new Date(currentStart);
-      currentEnd.setFullYear(currentEnd.getFullYear() + 1);
-
-      totalNewVouchers += await fetchWindow(
-        currentStart,
-        currentEnd > end ? end : currentEnd
-      );
-
-      currentStart = currentEnd;
-      currentStart.setDate(currentStart.getDate() + 1);
+      totalNewVouchers += allVouchers.length;
     }
-
-    // Post-dated vouchers (post-dated cheques, scheduled entries, or a mistyped
-    // future year) live BEYOND today. They must be fetched, because we ask Tally for
-    // each ledger's ClosingBalance with SVTODATE=20991231 — so Tally's balance counts
-    // them while our postings would not, leaving those ledgers permanently
-    // unreconciled. The delta pass can't rescue them either: their AlterId is below
-    // the watermark this backfill sets. One extra request covers all of them.
-    const tomorrow = new Date(end);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    totalNewVouchers += await fetchWindow(
-      tomorrow,
-      new Date("2099-12-31T00:00:00Z")
-    );
   } else {
     // Delta sync: fetch all time, but filtered natively by Tally using AlterId
     const allVouchers = await source.listVouchers(
@@ -323,6 +307,11 @@ async function syncCompany(
       totalNewVouchers += newVouchers.length;
     }
   }
+
+  await onPhase?.("transactions", {
+    ledgers: newLedgers.length,
+    vouchers: totalNewVouchers,
+  });
 
   return {
     groups: newGroups.length,
@@ -363,6 +352,10 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
   const state = await loadState();
 
   // A dashboard resync is device-level: zero every company's watermark once.
+  // `isResync` marks THIS cycle as the one doing the full reload, so progress is
+  // reported only now — not on later cycles (once acked, the ack equals the request
+  // forever, so we can't use that comparison for "is this a resync cycle").
+  let isResync = false;
   if (resyncRequestedAt && resyncRequestedAt !== state.lastResyncAck) {
     logger.info(
       { resyncRequestedAt, previousAck: state.lastResyncAck },
@@ -374,6 +367,7 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
       cs.voucherAlterId = 0;
     }
     state.lastResyncAck = resyncRequestedAt;
+    isResync = true;
   }
 
   // A dashboard diagnostic request: probe Tally and upload the report so it can be
@@ -409,13 +403,60 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
     await saveState(state);
   }
 
+  // A resync just triggered this cycle (watermarks were zeroed above). Report live
+  // progress so the dashboard can show a bar. `isResync` was set in the resync block.
+  const totalCompanies = targets.length;
+  const report = async (
+    phase: "starting" | "accounts" | "transactions" | "done",
+    companyIndex: number,
+    company: string,
+    counts: { ledgers: number; vouchers: number }
+  ) => {
+    if (!isResync) return;
+    // Overall fraction: each company contributes an equal slice; accounts fills the
+    // first half of its slice, transactions the second.
+    const stageFrac = phase === "accounts" ? 0.5 : phase === "transactions" ? 1 : 0;
+    const done = phase === "done" ? totalCompanies : companyIndex - 1 + stageFrac;
+    await uploadResyncProgress(cfg, {
+      phase,
+      company,
+      companyIndex,
+      companyCount: totalCompanies,
+      ledgers: counts.ledgers,
+      vouchers: counts.vouchers,
+      fraction: totalCompanies > 0 ? Math.min(1, done / totalCompanies) : 0,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  if (isResync) await report("starting", 0, "", { ledgers: 0, vouchers: 0 });
+
   let groups = 0;
   let ledgers = 0;
   let vouchers = 0;
+  let index = 0;
   for (const company of targets) {
+    index++;
     const cstate = companyState(state, company.guid);
+    let cLedgers = 0;
+    let cVouchers = 0;
     try {
-      const r = await syncCompany(source, cfg, company, cstate);
+      const r = await syncCompany(
+        source,
+        cfg,
+        company,
+        cstate,
+        isResync
+          ? async (phase, counts) => {
+              cLedgers = counts.ledgers || cLedgers;
+              cVouchers = counts.vouchers || cVouchers;
+              await report(phase, index, company.name, {
+                ledgers: cLedgers,
+                vouchers: cVouchers,
+              });
+            }
+          : undefined
+      );
       groups += r.groups;
       ledgers += r.ledgers;
       vouchers += r.vouchers;
@@ -429,5 +470,7 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
   }
 
   await saveState(state);
+  if (isResync)
+    await report("done", totalCompanies, "", { ledgers, vouchers });
   return { companies: targets.length, groups, ledgers, vouchers };
 }

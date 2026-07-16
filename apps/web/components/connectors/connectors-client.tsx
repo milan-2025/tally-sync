@@ -16,9 +16,25 @@ import {
   Wifi,
   WifiOff,
   Stethoscope,
+  CheckCircle2,
 } from "lucide-react";
 import type { DeviceView } from "@/lib/repo/devices";
 import type { CompanyView } from "@/lib/repo/companies";
+import type { ResyncProgress } from "@tally-sync/shared";
+
+interface ResyncStatus {
+  resyncRequestedAt: string | null;
+  resyncProgress: ResyncProgress | null;
+  resyncCompletedAt: string | null;
+  lastSeenAt: string | null;
+}
+
+const PHASE_LABEL: Record<ResyncProgress["phase"], string> = {
+  starting: "Starting…",
+  accounts: "Syncing accounts",
+  transactions: "Syncing transactions",
+  done: "Completed",
+};
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +78,67 @@ export function ConnectorsClient({
     return () => clearInterval(t);
   }, []);
 
+  // Live resync progress, polled per device while a resync is running. Keyed by
+  // device id. We can't use WebSockets (serverless), so this polls a light endpoint.
+  const [liveStatus, setLiveStatus] = useState<
+    Record<string, ResyncStatus>
+  >({});
+  // Which devices to actively poll (a resync was requested and not yet completed).
+  const [polling, setPolling] = useState<Set<string>>(new Set());
+
+  const beginPolling = (id: string) =>
+    setPolling((s) => new Set(s).add(id));
+
+  // Resume polling on mount for any device whose resync is still in flight (e.g. the
+  // page was reloaded mid-resync). "In flight" = requested recently, not completed.
+  useEffect(() => {
+    const ids = initialDevices
+      .filter(
+        (d) =>
+          d.resyncRequestedAt &&
+          !d.resyncCompletedAt &&
+          Date.now() - Date.parse(d.resyncRequestedAt) < 15 * 60_000
+      )
+      .map((d) => d.id);
+    if (ids.length) setPolling(new Set(ids));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (polling.size === 0) return;
+    let cancelled = false;
+    const tick = async () => {
+      await Promise.all(
+        [...polling].map(async (id) => {
+          try {
+            const res = await fetch(`/api/devices/resync-status?deviceId=${id}`);
+            if (!res.ok) return;
+            const st = (await res.json()) as ResyncStatus;
+            if (cancelled) return;
+            setLiveStatus((m) => ({ ...m, [id]: st }));
+            // Stop polling once the connector reports completion.
+            if (st.resyncCompletedAt) {
+              setPolling((s) => {
+                const n = new Set(s);
+                n.delete(id);
+                return n;
+              });
+              router.refresh();
+            }
+          } catch {
+            /* transient — keep polling */
+          }
+        })
+      );
+    };
+    void tick();
+    const t = setInterval(tick, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [polling, router]);
+
   async function generate() {
     setGenerating(true);
     setCopied(false);
@@ -101,7 +178,20 @@ export function ConnectorsClient({
       body: JSON.stringify({ deviceId: id }),
     });
     setBusyId(null);
-    if (res.ok) router.refresh();
+    if (res.ok) {
+      // Optimistically show "requested" and start polling for live progress.
+      setLiveStatus((m) => ({
+        ...m,
+        [id]: {
+          resyncRequestedAt: new Date().toISOString(),
+          resyncProgress: null,
+          resyncCompletedAt: null,
+          lastSeenAt: null,
+        },
+      }));
+      beginPolling(id);
+      router.refresh();
+    }
   }
 
   /**
@@ -293,6 +383,19 @@ export function ConnectorsClient({
                   diagReqMs > 0 &&
                   diagAtMs < diagReqMs &&
                   now - diagReqMs < RESYNC_WAIT_MS;
+
+                // Live resync status: prefer the polled value, fall back to the
+                // server-rendered device. Show the bar while a resync is running or
+                // just completed.
+                const live = liveStatus[d.id];
+                const prog = live?.resyncProgress ?? d.resyncProgress;
+                const completedAt = live?.resyncCompletedAt ?? d.resyncCompletedAt;
+                const requestedAt = live?.resyncRequestedAt ?? d.resyncRequestedAt;
+                const resyncRunning =
+                  !!requestedAt &&
+                  !completedAt &&
+                  now - Date.parse(requestedAt) < 15 * 60_000;
+                const showResyncCard = resyncRunning || (!!completedAt && !!prog);
                 return (
                   <div
                     key={d.id}
@@ -379,6 +482,57 @@ export function ConnectorsClient({
                           )}
                           Revoke
                         </Button>
+                      </div>
+                    )}
+
+                    {/* Resync progress — live bar while running, then completed. */}
+                    {showResyncCard && (
+                      <div className="w-full rounded-lg border bg-muted/30 px-3 py-2.5">
+                        {completedAt ? (
+                          <div className="flex items-center gap-2 text-sm">
+                            <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+                            <span className="font-medium">Resync complete</span>
+                            <span className="text-muted-foreground">
+                              {prog
+                                ? `· ${prog.ledgers.toLocaleString()} accounts, ${prog.vouchers.toLocaleString()} transactions`
+                                : ""}{" "}
+                              · {formatRelativeTime(completedAt)}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="flex items-center gap-1.5 font-medium">
+                                <RefreshCw className="size-3.5 animate-spin" />
+                                {prog
+                                  ? PHASE_LABEL[prog.phase]
+                                  : "Waiting for the connector…"}
+                                {prog && prog.companyCount > 1 && prog.companyIndex > 0
+                                  ? ` · company ${prog.companyIndex}/${prog.companyCount}`
+                                  : ""}
+                                {prog?.company ? ` · ${prog.company}` : ""}
+                              </span>
+                              <span className="tabular-nums text-muted-foreground">
+                                {prog ? `${Math.round(prog.fraction * 100)}%` : ""}
+                              </span>
+                            </div>
+                            <div className="h-2 overflow-hidden rounded-full bg-muted">
+                              <div
+                                className="h-full rounded-full bg-primary transition-all duration-500"
+                                style={{
+                                  width: prog
+                                    ? `${Math.max(4, Math.round(prog.fraction * 100))}%`
+                                    : "8%",
+                                }}
+                              />
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              {prog
+                                ? `${prog.ledgers.toLocaleString()} accounts · ${prog.vouchers.toLocaleString()} transactions synced so far`
+                                : "The connector will start within a couple of minutes. You can leave this page open."}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     )}
 
