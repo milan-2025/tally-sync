@@ -122,6 +122,33 @@ export class TallyClient {
   }
 
   /**
+   * Vouchers for a date window via the **Day Book report** export.
+   *
+   * Why not the Voucher collection (`listVouchers`)? Because a Collection's
+   * `FETCH AllLedgerEntries` only resolves for vouchers inside the company's
+   * currently-loaded period. Ask it for a PREVIOUS financial year and Tally returns
+   * each voucher's header (date/number/amount) with an EMPTY ledger-entry list — so
+   * the history looks synced but every voucher is hollow, and derived balances are
+   * silently wrong. (Observed: a book with 4,720 vouchers had lines for the 933 in the
+   * current FY and none for the 3,782 before it — a clean split at 1-Apr.)
+   *
+   * The Day Book report is the same thing the manual `Display → Day Book → Export XML`
+   * path produces — the format our file importer already consumes — and it returns
+   * complete vouchers for whatever SVFROMDATE/SVTODATE window is asked for. Use this
+   * for the history backfill; the collection + AlterID filter remains for deltas,
+   * where the changed vouchers are in-period anyway.
+   */
+  async listVouchersByDate(
+    companyName: string,
+    fromDate: string,
+    toDate: string
+  ): Promise<VoucherDTO[]> {
+    const raw = await this.rawPost(dayBookRequest(companyName, fromDate, toDate));
+    const data = parser.parse(raw);
+    return transformVouchers(extractRows(data, "VOUCHER"));
+  }
+
+  /**
    * POST an Import Data request and parse Tally's result. A Tally-side rejection
    * (unbalanced, missing ledger, bad field, …) comes back as `ok: false` with
    * `error`; an unreachable Tally throws so the caller can retry, not fail.
@@ -277,6 +304,38 @@ function collectionRequest(
           <FETCH>${fetchFields.join(", ")}</FETCH>
         </COLLECTION>
       </TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`;
+}
+
+/**
+ * Day Book REPORT export for a date window — returns COMPLETE vouchers (including
+ * ledger entries) for any period, unlike a Voucher collection whose
+ * `FETCH AllLedgerEntries` only populates inside the currently-loaded period.
+ * This is the request the manual `Display → Day Book → Export XML` flow makes.
+ */
+function dayBookRequest(
+  companyName: string,
+  fromDate: string,
+  toDate: string
+): string {
+  return `<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Data</TYPE>
+    <ID>Day Book</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>${escapeXml(companyName)}</SVCURRENTCOMPANY>
+        <SVFROMDATE>${fromDate}</SVFROMDATE>
+        <SVTODATE>${toDate}</SVTODATE>
+        <EXPLODEFLAG>Yes</EXPLODEFLAG>
+      </STATICVARIABLES>
     </DESC>
   </BODY>
 </ENVELOPE>`;

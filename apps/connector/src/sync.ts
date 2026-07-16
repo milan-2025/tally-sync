@@ -26,6 +26,15 @@ export interface TallySource {
     toDate: string,
     alterId: number
   ): Promise<VoucherDTO[]>;
+  /**
+   * Vouchers for a date window, complete with ledger entries — used by the history
+   * backfill. See TallyClient.listVouchersByDate for why the collection can't do this.
+   */
+  listVouchersByDate(
+    companyName: string,
+    fromDate: string,
+    toDate: string
+  ): Promise<VoucherDTO[]>;
   importVoucher(
     companyName: string,
     payload: WriteVoucherPayload,
@@ -196,13 +205,19 @@ async function syncCompany(
   const firstVoucherSync = cstate.voucherAlterId === 0;
 
   if (firstVoucherSync) {
-    /** Fetch one date window and push it, advancing the watermark. Returns the count. */
+    /**
+     * Fetch one date window and push it, advancing the watermark.
+     *
+     * Uses the Day Book export (listVouchersByDate), NOT the voucher collection: a
+     * collection's FETCH only fills in ledger entries for the currently-loaded
+     * period, so backfilling earlier years through it yields hollow vouchers with no
+     * lines — which quietly corrupts every derived balance.
+     */
     const fetchWindow = async (from: Date, to: Date): Promise<number> => {
-      const batch = await source.listVouchers(
+      const batch = await source.listVouchersByDate(
         company.name,
         tallyDate(from),
-        tallyDate(to),
-        0
+        tallyDate(to)
       );
       if (batch.length === 0) return 0;
       const maxAlterId = Math.max(0, ...batch.map((v) => v.alterId));

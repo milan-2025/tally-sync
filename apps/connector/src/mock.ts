@@ -74,6 +74,15 @@ export class MockTallyClient {
     return { ok: true, created: 1, altered: 0 };
   }
 
+  /** Mock: the Day Book path returns the same vouchers as the collection path. */
+  listVouchersByDate(
+    companyName: string,
+    fromDate: string,
+    toDate: string
+  ): Promise<VoucherDTO[]> {
+    return this.listVouchers(companyName, fromDate, toDate, 0);
+  }
+
   async listVouchers(
     _companyName: string,
     _fromDate: string,
