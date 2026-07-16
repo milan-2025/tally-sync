@@ -382,11 +382,20 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
   if (diagnosticRequestedAt && diagnosticRequestedAt !== state.lastDiagnosticAck) {
     logger.info({ diagnosticRequestedAt }, "Diagnostic requested; probing Tally");
     try {
-      const target = targets[0] ?? companies[0];
-      const report =
-        source instanceof TallyClient
-          ? await probeVoucherFetch(source, target.name, target.startingFrom)
-          : "Diagnostic unavailable: connector is running in mock mode.";
+      let report: string;
+      if (!(source instanceof TallyClient)) {
+        report = "Diagnostic unavailable: connector is running in mock mode.";
+      } else {
+        // Probe EVERY loaded company — the one with the problem isn't necessarily
+        // the first, and comparing a healthy company against a broken one is what
+        // localises the cause.
+        const parts: string[] = [];
+        for (const co of companies) {
+          parts.push(await probeVoucherFetch(source, co.name, co.startingFrom));
+          parts.push("-".repeat(60));
+        }
+        report = parts.join("\n");
+      }
       await uploadDiagnostic(cfg, report);
       logger.info("Diagnostic report uploaded");
     } catch (err) {

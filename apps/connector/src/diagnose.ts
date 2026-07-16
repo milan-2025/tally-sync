@@ -44,6 +44,10 @@ export async function probeVoucherFetch(
   say("  vouchers=0            -> nothing returned");
   say("  vouchers>0 entries>0  -> this one works");
   say("");
+  say("NOTE: if every row shows the SAME voucher count, Tally is ignoring the date");
+  say("window and returning the whole book — entries then depend on the period that");
+  say("is LOADED in Tally, not on what we ask for.");
+  say("");
   say("  window       request      vouchers  entries");
 
   for (let y = startYear; y <= endYear; y++) {
