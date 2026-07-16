@@ -109,30 +109,50 @@ export async function upsertVouchers(
 
   const orgId = oid(tenantId);
   const now = new Date();
-  const ops = records.map((r) => ({
-    updateOne: {
-      filter: { orgId, companyGuid, tallyGuid: r.tallyGuid },
-      update: {
-        $set: {
-          orgId,
-          companyGuid,
-          tallyGuid: r.tallyGuid,
-          date: new Date(r.date),
-          voucherType: r.voucherType,
-          voucherNumber: r.voucherNumber,
-          partyName: r.partyName,
-          amount: r.amount,
-          narration: r.narration,
-          alterId: r.alterId,
-          entries: r.entries ?? [],
-          taxBreakups: r.taxBreakups ?? [],
-          tdsBreakups: r.tdsBreakups ?? [],
-          updatedAt: now,
+  const ops = records.map((r) => {
+    const $set: Record<string, unknown> = {
+      orgId,
+      companyGuid,
+      tallyGuid: r.tallyGuid,
+      date: new Date(r.date),
+      voucherType: r.voucherType,
+      voucherNumber: r.voucherNumber,
+      partyName: r.partyName,
+      amount: r.amount,
+      narration: r.narration,
+      alterId: r.alterId,
+      updatedAt: now,
+    };
+
+    // NEVER clobber ledger lines with an empty list.
+    //
+    // Tally only populates a voucher's ledger entries when the voucher falls inside
+    // the company's currently-loaded period; ask for an out-of-period voucher and it
+    // returns the header (date/number/amount) with NO lines. Blindly `$set`-ting
+    // `entries: []` then destroys lines we had already stored correctly — turning a
+    // fetch gap into permanent data loss, and silently breaking every derived balance.
+    // An empty list is "Tally told us nothing", not "this voucher has no lines".
+    if (r.entries && r.entries.length > 0) $set.entries = r.entries;
+    if (r.taxBreakups && r.taxBreakups.length > 0) $set.taxBreakups = r.taxBreakups;
+    if (r.tdsBreakups && r.tdsBreakups.length > 0) $set.tdsBreakups = r.tdsBreakups;
+
+    return {
+      updateOne: {
+        filter: { orgId, companyGuid, tallyGuid: r.tallyGuid },
+        // $setOnInsert seeds the arrays for brand-new vouchers, so a first-time
+        // voucher that genuinely arrived without lines still has a valid empty array.
+        update: {
+          $set,
+          $setOnInsert: {
+            ...(r.entries && r.entries.length > 0 ? {} : { entries: [] }),
+            ...(r.taxBreakups && r.taxBreakups.length > 0 ? {} : { taxBreakups: [] }),
+            ...(r.tdsBreakups && r.tdsBreakups.length > 0 ? {} : { tdsBreakups: [] }),
+          },
         },
+        upsert: true,
       },
-      upsert: true,
-    },
-  }));
+    };
+  });
 
   const res = await Voucher.bulkWrite(ops, { ordered: false });
   return { upserted: res.upsertedCount, modified: res.modifiedCount };
