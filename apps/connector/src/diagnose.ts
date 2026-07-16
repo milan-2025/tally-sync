@@ -29,43 +29,53 @@ export async function probeVoucherFetch(
 ): Promise<string> {
   const lines: string[] = [];
   const say = (s: string) => lines.push(s);
-  const countTag = (s: string, re: RegExp) => (s.match(re) || []).length;
-  // Count vouchers whose ledger-entry list is EMPTY (a `<VOUCHER ...></VOUCHER>` or
-  // `<VOUCHER .../>` with no ALLLEDGERENTRIES inside) — that's the "hollow" symptom.
-  const hollowCount = (xml: string) => {
-    const total = countTag(xml, /<VOUCHER[ >]/g);
-    const withLines = countTag(xml, /<ALLLEDGERENTRIES\.LIST/g);
-    // Entries are 1:many with vouchers, so this is a proxy, but "withLines === 0 while
-    // total > 0" cleanly identifies the all-hollow case.
-    return { total, entryTags: withLines };
-  };
 
   say(`Company: ${companyName}`);
   say(`Books start: ${startingFrom ?? "(unknown)"}`);
   say("");
 
   try {
-    // The collection ignores the date window and returns the whole book, so one call
-    // is enough. What matters is whether ledger entries come back at all.
-    const xml = await client.rawVouchers(companyName, "19800401", "20991231", 0);
-    const { total, entryTags } = hollowCount(xml);
-    say(`Vouchers returned (whole book): ${total}`);
-    say(`Ledger-entry blocks present:    ${entryTags}`);
+    // 1) Light AlterID-only fetch (small even for a huge book). Tells us how many
+    //    vouchers there are without pulling the heavy entry data.
+    const t0 = Date.now();
+    const alterIds = await client.listVoucherAlterIds(companyName);
+    say(`Vouchers in book:   ${alterIds.length} (AlterID fetch, ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+    if (alterIds.length === 0) {
+      say("=> Tally returned no vouchers (is the company loaded?).");
+      return lines.join("\n");
+    }
+
+    // 2) Fetch ONE small AlterID range WITH entries. This validates two things at
+    //    once, without ever pulling the whole (possibly 100s-of-MB) book:
+    //      a) does the `$AlterId > lo AND <= hi` FILTER actually bound the response?
+    //      b) do ledger entries come back for the loaded period?
+    const probe = alterIds.slice(0, 50);
+    const lo = probe[0] - 1;
+    const hi = probe[probe.length - 1];
+    const t1 = Date.now();
+    const batch = await client.listVouchersByAlterIdRange(companyName, lo, hi);
+    const withEntries = batch.filter((v) => v.entries?.length).length;
+    say(
+      `Chunk test (AlterID ${lo + 1}..${hi}): asked for ~${probe.length}, got ${batch.length}` +
+        `, with entries ${withEntries} (${((Date.now() - t1) / 1000).toFixed(1)}s)`
+    );
     say("");
-    if (total > 0 && entryTags === 0) {
-      say("=> HOLLOW: vouchers came back with NO ledger entries.");
+
+    // Interpret.
+    if (batch.length > probe.length * 3) {
+      say("=> FILTER IGNORED: the range returned far more than asked — AlterID");
+      say("   chunking won't bound the response on this Tally. Tell the developer.");
+    } else if (withEntries === 0) {
+      say("=> Chunk bounded OK, but entries are EMPTY (hollow).");
       say("   Cause: the period LOADED in Tally doesn't cover this data.");
-      say("   Fix:   in Tally, Alt+F2 (Change Period) → set From = books start,");
-      say(`          To = today or later (books start ${startingFrom ?? "?"}), then Resync.`);
-    } else if (total > 0) {
-      say("=> OK: vouchers came back WITH ledger entries. A Resync will import them.");
+      say("   Fix:   Alt+F2 (Change Period) → From = books start, To = today+, Resync.");
+      say(`          (books start ${startingFrom ?? "?"})`);
     } else {
-      say("=> Tally returned no vouchers for this company (is it loaded?).");
+      say("=> WORKS: chunking bounds the response AND entries come back.");
+      say("   A Resync will now import the whole book in small chunks.");
     }
   } catch (err) {
     say(`ERROR probing vouchers: ${(err as Error).message}`);
-    say("(If this is a timeout, the book is large — the connector now allows up to");
-    say(" 10 minutes; installing the latest connector resolves the old 30s limit.)");
   }
   return lines.join("\n");
 }

@@ -42,6 +42,14 @@ export interface TallySource {
     fromDate: string,
     toDate: string
   ): Promise<VoucherDTO[]>;
+  /** Every voucher's AlterID (no entries), ascending — used to plan chunked backfill. */
+  listVoucherAlterIds(companyName: string): Promise<number[]>;
+  /** Vouchers with AlterID in (lo, hi], WITH entries — one chunk of the backfill. */
+  listVouchersByAlterIdRange(
+    companyName: string,
+    loAlterId: number,
+    hiAlterId: number
+  ): Promise<VoucherDTO[]>;
   importVoucher(
     companyName: string,
     payload: WriteVoucherPayload,
@@ -226,50 +234,71 @@ async function syncCompany(
 
   if (firstVoucherSync) {
     /**
-     * Initial backfill: ONE request for the whole book.
+     * Initial backfill, CHUNKED BY ALTERID.
      *
-     * The Voucher collection IGNORES SVFROMDATE/SVTODATE and returns every voucher
-     * regardless of the window asked for (verified: two different year windows return
-     * an identical voucher count). So the old per-year loop wasn't chunking — it was
-     * re-fetching the entire book once per year, N times over, which for a large
-     * company blew past the request timeout and pulled nothing. A single wide-window
-     * request gets everything (including post-dated vouchers) in one pass.
+     * The Voucher collection ignores SVFROMDATE/SVTODATE and returns the ENTIRE book
+     * in one response — hundreds of MB for a large company, which times out or OOMs
+     * the connector. It DOES honor a FILTER formula though (the delta sync proves
+     * this), so we:
+     *   1. fetch just the AlterIDs (tiny — no ledger entries),
+     *   2. slice them into fixed-size groups,
+     *   3. pull each group's full vouchers via `$AlterId > lo AND <= hi`.
+     * Each response is bounded to CHUNK vouchers, so memory and time stay flat
+     * regardless of book size.
      *
-     * KNOWN LIMITATION (surfaced by the reconciliation gate, not hidden): Tally only
-     * fills in a voucher's ledger entries for vouchers inside the period currently
-     * LOADED in Tally. If the loaded period doesn't span the whole book, older
-     * vouchers arrive without lines. Widening the period in Tally (Alt+F2) before a
-     * resync is the current remedy; the gate refuses to show derived figures until
-     * they reconcile, so this never yields a wrong number.
+     * (Entries still only populate for the period LOADED in Tally — chunking fixes
+     * the SIZE, not that. The reconciliation gate hides derived figures until the
+     * data is complete, so a too-narrow period never yields a wrong number.)
      */
-    const allVouchers = await source.listVouchers(
-      company.name,
-      "19800401",
-      "20991231",
-      0
+    const CHUNK = Number(process.env.VOUCHER_CHUNK || 200);
+    const alterIds = await source.listVoucherAlterIds(company.name);
+    logger.info(
+      { company: company.name, vouchers: alterIds.length, chunk: CHUNK },
+      "Backfill: planning chunked voucher pull"
     );
-    if (allVouchers.length > 0) {
-      const maxAlterId = Math.max(0, ...allVouchers.map((v) => v.alterId));
+
+    for (let i = 0; i < alterIds.length; i += CHUNK) {
+      const slice = alterIds.slice(i, i + CHUNK);
+      // (lo, hi]: lo is just below the first id in the slice, hi is the last.
+      const lo = slice[0] - 1;
+      const hi = slice[slice.length - 1];
+      const batch = await source.listVouchersByAlterIdRange(company.name, lo, hi);
+      if (batch.length === 0) continue;
+
+      const maxAlterId = Math.max(0, ...batch.map((v) => v.alterId));
       const res = await pushBatch(cfg, {
         companyGuid: company.guid,
         companyName: company.name,
         entityType: "voucher",
-        records: allVouchers,
+        records: batch,
         maxAlterId,
       });
-      cstate.voucherAlterId = Math.max(cstate.voucherAlterId, maxAlterId);
-      const withEntries = allVouchers.filter((v) => v.entries?.length).length;
+      // Advance the watermark only at the very end (below) — mid-backfill we must
+      // NOT raise it, or a crash would leave the rest permanently skipped.
+      const withEntries = batch.filter((v) => v.entries?.length).length;
+      totalNewVouchers += batch.length;
       logger.info(
         {
           company: company.name,
-          pushed: allVouchers.length,
+          chunk: `${i + 1}-${i + slice.length}/${alterIds.length}`,
+          pushed: batch.length,
           withEntries,
-          hollow: allVouchers.length - withEntries,
+          hollow: batch.length - withEntries,
           ...res,
         },
-        "Backfilled vouchers (whole book)"
+        "Backfilled voucher chunk"
       );
-      totalNewVouchers += allVouchers.length;
+      // Report progress after each chunk so the dashboard bar advances.
+      await onPhase?.("transactions", {
+        ledgers: newLedgers.length,
+        vouchers: totalNewVouchers,
+      });
+    }
+
+    // Set the watermark once, after the whole book is in, so a mid-backfill crash
+    // re-runs from scratch (safe — ingest upserts by GUID) rather than skipping.
+    if (alterIds.length > 0) {
+      cstate.voucherAlterId = Math.max(0, ...alterIds);
     }
   } else {
     // Delta sync: fetch all time, but filtered natively by Tally using AlterId

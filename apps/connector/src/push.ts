@@ -147,6 +147,23 @@ export async function uploadDiagnostic(
 }
 
 /**
+ * Lightweight liveness ping. Runs on its own timer, independent of the sync cycle, so
+ * a long backfill can't make the connector look Offline. Best-effort.
+ */
+export async function sendHeartbeat(cfg: Config): Promise<void> {
+  if (!cfg.deviceToken || !cfg.apiBaseUrl) return;
+  try {
+    await axios.post(
+      `${cfg.apiBaseUrl.replace(/\/$/, "")}/api/devices/heartbeat`,
+      {},
+      { headers: { Authorization: `Bearer ${cfg.deviceToken}` }, timeout: 15_000 }
+    );
+  } catch {
+    /* liveness is best-effort */
+  }
+}
+
+/**
  * Post live resync progress so the dashboard can render a bar. Best-effort: a failure
  * here must never interrupt the resync itself.
  */

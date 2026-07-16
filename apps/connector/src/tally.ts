@@ -51,6 +51,16 @@ export class TallyUnreachableError extends Error {}
  */
 const READ_TIMEOUT_MS = Number(process.env.TALLY_READ_TIMEOUT_MS || 600_000);
 
+/**
+ * Cap on a single Tally response. `Infinity` risks an OOM crash of the connector when
+ * a request returns a pathologically large body (e.g. a big company's whole book with
+ * every ledger entry). A finite cap makes axios reject it with a catchable error
+ * instead — the process survives and logs it, rather than dying silently.
+ */
+const MAX_RESPONSE_BYTES = Number(
+  process.env.TALLY_MAX_RESPONSE_BYTES || 400 * 1024 * 1024
+);
+
 export class TallyClient {
   constructor(private baseUrl: string) {}
 
@@ -60,8 +70,8 @@ export class TallyClient {
         headers: { "Content-Type": "text/xml;charset=utf-8" },
         timeout: READ_TIMEOUT_MS,
         responseType: "text",
-        maxContentLength: Infinity,
-        maxBodyLength: Infinity,
+        maxContentLength: MAX_RESPONSE_BYTES,
+        maxBodyLength: MAX_RESPONSE_BYTES,
       });
       return parser.parse(res.data);
     } catch (err) {
@@ -127,6 +137,31 @@ export class TallyClient {
     alterId: number
   ): Promise<VoucherDTO[]> {
     const raw = await this.rawVouchers(companyName, fromDate, toDate, alterId);
+    const data = parser.parse(raw);
+    return transformVouchers(extractRows(data, "VOUCHER"));
+  }
+
+  /**
+   * Every voucher's AlterID (no ledger entries) — a small response used to plan the
+   * chunked backfill of a large book. Returns them ascending.
+   */
+  async listVoucherAlterIds(companyName: string): Promise<number[]> {
+    const raw = await this.rawPost(voucherAlterIdRequest(companyName));
+    const data = parser.parse(raw);
+    return transformVouchers(extractRows(data, "VOUCHER"))
+      .map((v) => v.alterId || 0)
+      .sort((a, b) => a - b);
+  }
+
+  /** Vouchers with AlterID in (loAlterId, hiAlterId], WITH ledger entries. */
+  async listVouchersByAlterIdRange(
+    companyName: string,
+    loAlterId: number,
+    hiAlterId: number
+  ): Promise<VoucherDTO[]> {
+    const raw = await this.rawPost(
+      voucherRangeRequest(companyName, loAlterId, hiAlterId)
+    );
     const data = parser.parse(raw);
     return transformVouchers(extractRows(data, "VOUCHER"));
   }
@@ -238,14 +273,22 @@ export class TallyClient {
   // --- Raw responses (for --diagnose): return Tally's XML verbatim so we can
   //     inspect the actual structure when parsing yields nothing. ---
   private async rawPost(xml: string): Promise<string> {
+    const started = Date.now();
     const res = await axios.post(this.baseUrl, xml, {
       headers: { "Content-Type": "text/xml;charset=utf-8" },
       timeout: READ_TIMEOUT_MS,
       responseType: "text",
-      maxContentLength: Infinity,
-      maxBodyLength: Infinity,
+      maxContentLength: MAX_RESPONSE_BYTES,
+      maxBodyLength: MAX_RESPONSE_BYTES,
     });
-    return typeof res.data === "string" ? res.data : String(res.data);
+    const body = typeof res.data === "string" ? res.data : String(res.data);
+    // Size/duration visibility: big-book voucher pulls are where the connector
+    // struggles, so log how large and how slow each response was.
+    logger.info(
+      { bytes: body.length, ms: Date.now() - started },
+      "Tally response received"
+    );
+    return body;
   }
 
   rawCompanies(): Promise<string> {
@@ -391,6 +434,78 @@ function voucherCollectionRequest(
           <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, AllLedgerEntries, AllInventoryEntries</FETCH>
           ${filtersTag}
         </COLLECTION>${filterFormula}
+      </TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`;
+}
+
+/**
+ * Lightweight voucher fetch — headers + AlterID only, NO ledger entries. Even for a
+ * whole book this is small (a few KB per hundred vouchers), so it's a safe way to
+ * learn the AlterID distribution before pulling the heavy, entry-laden data in chunks.
+ */
+function voucherAlterIdRequest(companyName: string): string {
+  return `<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>TallySyncVchIds</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>${escapeXml(companyName)}</SVCURRENTCOMPANY>
+        <SVFROMDATE>19800401</SVFROMDATE>
+        <SVTODATE>20991231</SVTODATE>
+      </STATICVARIABLES>
+      <TDL><TDLMESSAGE>
+        <COLLECTION NAME="TallySyncVchIds" ISMODIFY="No">
+          <TYPE>Voucher</TYPE>
+          <FETCH>Guid, AlterID</FETCH>
+        </COLLECTION>
+      </TDLMESSAGE></TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`;
+}
+
+/**
+ * Voucher fetch bounded to an AlterID range, WITH ledger entries. This is how the
+ * backfill chunks a large book: the collection ignores SVFROMDATE/SVTODATE and would
+ * otherwise return the entire book (100s of MB) in one response — but it DOES honor a
+ * FILTER formula (the delta sync relies on exactly this), so `$AlterId > lo AND
+ * $AlterId <= hi` returns just that slice, keeping each response small.
+ */
+function voucherRangeRequest(
+  companyName: string,
+  loAlterId: number,
+  hiAlterId: number
+): string {
+  return `<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>TallySyncVchRange</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>${escapeXml(companyName)}</SVCURRENTCOMPANY>
+        <SVFROMDATE>19800401</SVFROMDATE>
+        <SVTODATE>20991231</SVTODATE>
+      </STATICVARIABLES>
+      <TDL><TDLMESSAGE>
+        <COLLECTION NAME="TallySyncVchRange" ISMODIFY="No">
+          <TYPE>Voucher</TYPE>
+          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, AllLedgerEntries, AllInventoryEntries</FETCH>
+          <FILTERS>RangeFilter</FILTERS>
+        </COLLECTION>
+        <SYSTEM TYPE="Formulae" NAME="RangeFilter">$AlterId &gt; ${loAlterId} AND $AlterId &lt;= ${hiAlterId}</SYSTEM>
       </TDLMESSAGE></TDL>
     </DESC>
   </BODY>

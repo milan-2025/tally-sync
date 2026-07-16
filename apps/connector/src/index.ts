@@ -5,7 +5,7 @@ import { TallyClient } from "./tally.js";
 import { MockTallyClient } from "./mock.js";
 import { runSyncCycle, type TallySource } from "./sync.js";
 import { processCommands } from "./commands.js";
-import { ReauthRequiredError } from "./push.js";
+import { ReauthRequiredError, sendHeartbeat } from "./push.js";
 import { pairWithCode } from "./pairing.js";
 import { loadStore, clearToken } from "./store.js";
 import { runSetup } from "./setup.js";
@@ -127,6 +127,17 @@ async function main() {
       logger.info("Connected to TallyPrime");
     }
   }
+
+  // Independent liveness ping every 60s. A sync cycle can run for minutes on a large
+  // company (or the very first cycle, which happens BEFORE cron is scheduled below),
+  // during which the cycle sends nothing — so without this the dashboard would show
+  // the connector as Offline even though it's alive and working. Runs regardless of
+  // sync progress (it only stalls if the event loop is truly blocked).
+  await sendHeartbeat(cfg);
+  const heartbeat = setInterval(() => {
+    void sendHeartbeat(cfg);
+  }, 60_000);
+  heartbeat.unref?.();
 
   let stop = false;
   const runCycle = async () => {
