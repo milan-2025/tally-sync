@@ -68,6 +68,16 @@ export interface DeviceDoc {
   revokedAt: Date | null;
   /** Set when the dashboard requests a full resync; the connector acts on it once. */
   resyncRequestedAt: Date | null;
+  /**
+   * Set when the dashboard requests a Tally diagnostic. Same one-shot pattern as
+   * resync: the connector notices it's newer than its acked value, runs the probe
+   * against Tally, uploads the report, and records the ack. Lets a non-technical
+   * user run the diagnostic from the dashboard instead of a terminal.
+   */
+  diagnosticRequestedAt: Date | null;
+  /** The connector's last uploaded diagnostic (plain text, shown in the UI). */
+  diagnosticReport: string | null;
+  diagnosticAt: Date | null;
   createdAt: Date;
 }
 
@@ -78,6 +88,9 @@ const DeviceSchema = new Schema<DeviceDoc>({
   lastSeenAt: { type: Date, default: null },
   revokedAt: { type: Date, default: null },
   resyncRequestedAt: { type: Date, default: null },
+  diagnosticRequestedAt: { type: Date, default: null },
+  diagnosticReport: { type: String, default: null },
+  diagnosticAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now },
 });
 

@@ -109,7 +109,39 @@ export async function reportCompanies(
       );
     }
     logger.warn({ err: e.message }, "Could not report companies (continuing)");
-    return { activeCompanyGuid: null, resyncRequestedAt: null };
+    return {
+      activeCompanyGuid: null,
+      resyncRequestedAt: null,
+      diagnosticRequestedAt: null,
+    };
+  }
+}
+
+/**
+ * Upload a Tally diagnostic report so the dashboard can display it. Used when the
+ * dashboard requested a diagnostic — it means the person at the Tally PC never has to
+ * open a terminal. Best-effort: a failure here must not break the sync loop.
+ */
+export async function uploadDiagnostic(
+  cfg: Config,
+  report: string
+): Promise<boolean> {
+  try {
+    await axios.post(
+      `${cfg.apiBaseUrl}/api/devices/diagnostics`,
+      { report },
+      {
+        headers: { Authorization: `Bearer ${cfg.deviceToken}` },
+        timeout: 30_000,
+      }
+    );
+    return true;
+  } catch (err) {
+    logger.warn(
+      { err: (err as Error).message },
+      "Could not upload the diagnostic report (continuing)"
+    );
+    return false;
   }
 }
 

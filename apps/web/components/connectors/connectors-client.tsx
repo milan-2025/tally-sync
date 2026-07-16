@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Wifi,
   WifiOff,
+  Stethoscope,
 } from "lucide-react";
 import type { DeviceView } from "@/lib/repo/devices";
 import type { CompanyView } from "@/lib/repo/companies";
@@ -95,6 +96,22 @@ export function ConnectorsClient({
   async function resync(id: string) {
     setBusyId(id);
     const res = await fetch("/api/devices/resync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: id }),
+    });
+    setBusyId(null);
+    if (res.ok) router.refresh();
+  }
+
+  /**
+   * Ask the connector to probe Tally and report back. The connector picks the request
+   * up on its next cycle (~2 min) and uploads the result, which renders below — so the
+   * person at the Tally PC never needs a terminal.
+   */
+  async function diagnose(id: string) {
+    setBusyId(id);
+    const res = await fetch("/api/devices/diagnose", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deviceId: id }),
@@ -266,6 +283,16 @@ export function ConnectorsClient({
                 // Requested, never delivered, and the window elapsed → it didn't run.
                 const resyncStalled =
                   requestedMs > 0 && !delivered && now - requestedMs >= RESYNC_WAIT_MS;
+                // Diagnostic is "running" until a report lands that's newer than the
+                // request (or the wait window elapses, so it can't hang forever).
+                const diagReqMs = d.diagnosticRequestedAt
+                  ? Date.parse(d.diagnosticRequestedAt)
+                  : 0;
+                const diagAtMs = d.diagnosticAt ? Date.parse(d.diagnosticAt) : 0;
+                const diagnosticPending =
+                  diagReqMs > 0 &&
+                  diagAtMs < diagReqMs &&
+                  now - diagReqMs < RESYNC_WAIT_MS;
                 return (
                   <div
                     key={d.id}
@@ -327,6 +354,20 @@ export function ConnectorsClient({
                         <Button
                           variant="outline"
                           size="sm"
+                          onClick={() => diagnose(d.id)}
+                          disabled={busyId === d.id || diagnosticPending}
+                          title="Ask this connector to check what Tally returns, and report back here"
+                        >
+                          {busyId === d.id ? (
+                            <Loader2 className="size-4 animate-spin" />
+                          ) : (
+                            <Stethoscope className="size-4" />
+                          )}
+                          {diagnosticPending ? "Running…" : "Run diagnostic"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
                           onClick={() => revoke(d.id)}
                           disabled={busyId === d.id}
                           className="text-destructive hover:text-destructive"
@@ -338,6 +379,29 @@ export function ConnectorsClient({
                           )}
                           Revoke
                         </Button>
+                      </div>
+                    )}
+
+                    {/* Diagnostic result — plain text from the connector. */}
+                    {(diagnosticPending || d.diagnosticReport) && (
+                      <div className="w-full">
+                        {diagnosticPending ? (
+                          <p className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                            <Loader2 className="size-3.5 animate-spin" />
+                            Asking the connector to check Tally… this takes up to a
+                            couple of minutes. Leave this page open and it will appear
+                            here.
+                          </p>
+                        ) : (
+                          <details className="rounded-lg border bg-muted/30">
+                            <summary className="cursor-pointer select-none px-3 py-2 text-xs font-medium">
+                              Tally diagnostic — {formatRelativeTime(d.diagnosticAt)}
+                            </summary>
+                            <pre className="overflow-x-auto border-t px-3 py-2 text-[11px] leading-relaxed">
+                              {d.diagnosticReport}
+                            </pre>
+                          </details>
+                        )}
                       </div>
                     )}
                   </div>

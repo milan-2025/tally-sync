@@ -6,6 +6,67 @@ import { TallyClient } from "./tally.js";
 import { getConfigDir } from "./store.js";
 
 /**
+ * Probe which request shape returns complete vouchers, for each financial year.
+ *
+ * The problem it answers: vouchers from earlier financial years arrive WITHOUT their
+ * ledger entries, so balances derived for those years are wrong. We don't know
+ * whether that's the Voucher collection, Tally's loaded period, or both — and
+ * guessing has already cost two bad releases. This runs both request shapes over
+ * every year and reports what Tally actually returned.
+ *
+ * Returns a plain-text report, so it can be printed by `--diagnose` OR uploaded to the
+ * dashboard for a non-technical user to read.
+ *
+ * How to read it:
+ *   vouchers > 0, entries = 0  -> hollow vouchers for that year (the bug)
+ *   vouchers = 0               -> that request returns nothing at all for that year
+ *   vouchers > 0, entries > 0  -> THIS request/period combination works
+ */
+export async function probeVoucherFetch(
+  client: TallyClient,
+  companyName: string,
+  startingFrom: string | undefined
+): Promise<string> {
+  const lines: string[] = [];
+  const say = (s: string) => lines.push(s);
+  const countTag = (s: string, re: RegExp) => (s.match(re) || []).length;
+
+  const startYear = startingFrom
+    ? Number(startingFrom.slice(0, 4))
+    : new Date().getFullYear() - 1;
+  const endYear = new Date().getFullYear();
+
+  say(`Company: ${companyName}`);
+  say(`Books start: ${startingFrom ?? "(unknown)"}`);
+  say("");
+  say("Which request returns ledger entries, per financial year?");
+  say("  vouchers>0 entries=0  -> hollow (the bug)");
+  say("  vouchers=0            -> nothing returned");
+  say("  vouchers>0 entries>0  -> this one works");
+  say("");
+  say("  window       request      vouchers  entries");
+
+  for (let y = startYear; y <= endYear; y++) {
+    const from = `${y}0401`;
+    const to = `${y + 1}0331`;
+    const label = `FY${y}-${String(y + 1).slice(2)}`;
+    try {
+      const coll = await client.rawVouchers(companyName, from, to, 0);
+      say(
+        `  ${label.padEnd(12)} collection   ${String(countTag(coll, /<VOUCHER[ >]/g)).padStart(8)}  ${String(countTag(coll, /<ALLLEDGERENTRIES\.LIST/g)).padStart(7)}`
+      );
+      const day = await client.rawDayBook(companyName, from, to);
+      say(
+        `  ${label.padEnd(12)} day book     ${String(countTag(day, /<VOUCHER[ >]/g)).padStart(8)}  ${String(countTag(day, /<ALLLEDGERENTRIES\.LIST/g)).padStart(7)}`
+      );
+    } catch (err) {
+      say(`  ${label.padEnd(12)} ERROR: ${(err as Error).message}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
  * `--diagnose`: reads TallyPrime and dumps the RAW XML responses to files, plus
  * the parsed counts and a few sample records. When ledgers/vouchers come back
  * empty despite Tally having data, these files show the actual XML structure so
@@ -66,6 +127,22 @@ export async function runDiagnostics(cfg: Config): Promise<void> {
     `Vouchers — raw XML bytes: ${vouchersXml.length}, parsed: ${vouchers.length}`
   );
   console.log("  sample:", JSON.stringify(vouchers.slice(0, 3), null, 2));
+
+  // --- Which request returns ledger entries for which period? -----------------
+  //
+  // The problem this answers: vouchers from earlier financial years arrive WITHOUT
+  // their ledger entries, so any balance we derive for those years is wrong. We
+  // don't yet know whether that's a limitation of the Voucher collection, of Tally's
+  // loaded period, or both — and guessing has cost us two bad releases. So probe
+  // both request shapes across each financial year and print the evidence.
+  //
+  // Read it like this:
+  //   vouchers>0 but entries=0  -> the request returns hollow vouchers for that year
+  //   vouchers=0                -> the request returns nothing at all for that year
+  //   vouchers>0 and entries>0  -> THIS is the request/period combination that works
+  console.log("\n=== Voucher fetch probe ===\n");
+  console.log(await probeVoucherFetch(client, company.name, company.startingFrom));
+  console.log("");
 
   console.log(
     "\nWrote raw XML to:\n" +

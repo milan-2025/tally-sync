@@ -11,7 +11,9 @@ import type {
 import type { Config } from "./config.js";
 import type { ImportResult } from "./tally.js";
 import { logger } from "./logger.js";
-import { pushBatch, reportCompanies } from "./push.js";
+import { pushBatch, reportCompanies, uploadDiagnostic } from "./push.js";
+import { TallyClient } from "./tally.js";
+import { probeVoucherFetch } from "./diagnose.js";
 import { getConfigDir } from "./store.js";
 
 /** Anything that can supply Tally data — the real client or the mock. */
@@ -58,6 +60,8 @@ interface LocalSyncState {
   companies: Record<string, CompanySyncState>;
   /** The `resyncRequestedAt` value we last acted on, so a request fires once. */
   lastResyncAck?: string;
+  /** The `diagnosticRequestedAt` we last acted on, so a request runs once. */
+  lastDiagnosticAck?: string;
 }
 
 const STATE_FILE = resolve(getConfigDir(), ".sync-state.json");
@@ -87,6 +91,10 @@ async function loadState(): Promise<LocalSyncState> {
       companies,
       lastResyncAck:
         typeof parsed.lastResyncAck === "string" ? parsed.lastResyncAck : undefined,
+      lastDiagnosticAck:
+        typeof parsed.lastDiagnosticAck === "string"
+          ? parsed.lastDiagnosticAck
+          : undefined,
     };
   } catch {
     return { companies: {} };
@@ -208,16 +216,20 @@ async function syncCompany(
     /**
      * Fetch one date window and push it, advancing the watermark.
      *
-     * Uses the Day Book export (listVouchersByDate), NOT the voucher collection: a
-     * collection's FETCH only fills in ledger entries for the currently-loaded
-     * period, so backfilling earlier years through it yields hollow vouchers with no
-     * lines — which quietly corrupts every derived balance.
+     * NOTE (unsolved): vouchers OUTSIDE the company's currently-loaded period come
+     * back from Tally without their ledger entries — the header (date/number/amount)
+     * arrives but `AllLedgerEntries` is empty, so derived balances for earlier years
+     * are wrong. Switching this to the Day Book report export was tried and was
+     * WORSE (it returned almost no vouchers at all), so we stay on the collection
+     * until `--diagnose` tells us which request actually returns out-of-period
+     * lines. The reconciliation gate keeps those balances hidden meanwhile.
      */
     const fetchWindow = async (from: Date, to: Date): Promise<number> => {
-      const batch = await source.listVouchersByDate(
+      const batch = await source.listVouchers(
         company.name,
         tallyDate(from),
-        tallyDate(to)
+        tallyDate(to),
+        0
       );
       if (batch.length === 0) return 0;
       const maxAlterId = Math.max(0, ...batch.map((v) => v.alterId));
@@ -329,8 +341,12 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
     throw new Error("No company is loaded in Tally. Open one and retry.");
   }
 
-  // Report every loaded company (dashboard shows them) and learn about resyncs.
-  const { resyncRequestedAt } = await reportCompanies(cfg, companies);
+  // Report every loaded company (dashboard shows them) and learn about resyncs and
+  // diagnostic requests.
+  const { resyncRequestedAt, diagnosticRequestedAt } = await reportCompanies(
+    cfg,
+    companies
+  );
 
   // Which companies to sync: an explicit override picks one, else all loaded.
   let targets = companies;
@@ -358,6 +374,30 @@ export async function runSyncCycle(source: TallySource, cfg: Config) {
       cs.voucherAlterId = 0;
     }
     state.lastResyncAck = resyncRequestedAt;
+  }
+
+  // A dashboard diagnostic request: probe Tally and upload the report so it can be
+  // read in the browser. Runs once per request (acked like resync). Best-effort —
+  // never let it break the sync loop.
+  if (diagnosticRequestedAt && diagnosticRequestedAt !== state.lastDiagnosticAck) {
+    logger.info({ diagnosticRequestedAt }, "Diagnostic requested; probing Tally");
+    try {
+      const target = targets[0] ?? companies[0];
+      const report =
+        source instanceof TallyClient
+          ? await probeVoucherFetch(source, target.name, target.startingFrom)
+          : "Diagnostic unavailable: connector is running in mock mode.";
+      await uploadDiagnostic(cfg, report);
+      logger.info("Diagnostic report uploaded");
+    } catch (err) {
+      await uploadDiagnostic(
+        cfg,
+        `Diagnostic failed: ${(err as Error).message}`
+      ).catch(() => null);
+      logger.warn({ err: (err as Error).message }, "Diagnostic failed");
+    }
+    state.lastDiagnosticAck = diagnosticRequestedAt;
+    await saveState(state);
   }
 
   let groups = 0;

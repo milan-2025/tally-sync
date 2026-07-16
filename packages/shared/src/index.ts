@@ -160,6 +160,12 @@ export interface CompaniesReportResponse {
    * it doesn't loop. ISO timestamp or null.
    */
   resyncRequestedAt: string | null;
+  /**
+   * When set, the dashboard has requested a Tally diagnostic. Same one-shot ack
+   * pattern as `resyncRequestedAt`: the connector runs the probe, uploads the
+   * report to /api/devices/diagnostics, and records the ack. ISO timestamp or null.
+   */
+  diagnosticRequestedAt: string | null;
 }
 
 // --- Write-back / command queue (Phase A) ---

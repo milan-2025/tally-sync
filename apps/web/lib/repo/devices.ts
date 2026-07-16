@@ -14,6 +14,9 @@ export interface DeviceView {
   lastSeenAt: string | null;
   revokedAt: string | null;
   resyncRequestedAt: string | null;
+  diagnosticRequestedAt: string | null;
+  diagnosticReport: string | null;
+  diagnosticAt: string | null;
   createdAt: string;
 }
 
@@ -28,6 +31,9 @@ export async function listDevices(tenantId: string): Promise<DeviceView[]> {
     lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
     revokedAt: d.revokedAt?.toISOString() ?? null,
     resyncRequestedAt: d.resyncRequestedAt?.toISOString() ?? null,
+    diagnosticRequestedAt: d.diagnosticRequestedAt?.toISOString() ?? null,
+    diagnosticReport: d.diagnosticReport ?? null,
+    diagnosticAt: d.diagnosticAt?.toISOString() ?? null,
     createdAt: d.createdAt.toISOString(),
   }));
 }
@@ -62,6 +68,51 @@ export async function getDeviceResyncRequestedAt(
     .select("resyncRequestedAt")
     .lean();
   return device?.resyncRequestedAt?.toISOString() ?? null;
+}
+
+/**
+ * Ask a connector to run a Tally diagnostic. Same one-shot handshake as resync: the
+ * connector sees a timestamp newer than its ack, runs the probe against Tally, uploads
+ * the report, and acks. This exists so a non-technical user can run it from the
+ * dashboard rather than a terminal on the Tally PC.
+ */
+export async function requestDiagnostic(
+  tenantId: string,
+  deviceId: string
+): Promise<boolean> {
+  await connectToDatabase();
+  const res = await Device.updateOne(
+    { _id: oid(deviceId), orgId: oid(tenantId), revokedAt: null },
+    // Clear the previous report so the UI shows "running…" rather than stale output.
+    { $set: { diagnosticRequestedAt: new Date(), diagnosticReport: null } }
+  );
+  return res.modifiedCount > 0;
+}
+
+/** Read the pending diagnostic request timestamp for a device (connector side). */
+export async function getDeviceDiagnosticRequestedAt(
+  tenantId: string,
+  deviceId: string
+): Promise<string | null> {
+  await connectToDatabase();
+  const device = await Device.findOne({ _id: oid(deviceId), orgId: oid(tenantId) })
+    .select("diagnosticRequestedAt")
+    .lean();
+  return device?.diagnosticRequestedAt?.toISOString() ?? null;
+}
+
+/** Store the report the connector produced (connector side). */
+export async function saveDiagnosticReport(
+  tenantId: string,
+  deviceId: string,
+  report: string
+): Promise<boolean> {
+  await connectToDatabase();
+  const res = await Device.updateOne(
+    { _id: oid(deviceId), orgId: oid(tenantId) },
+    { $set: { diagnosticReport: report.slice(0, 20000), diagnosticAt: new Date() } }
+  );
+  return res.matchedCount > 0;
 }
 
 /** Revoke a device — scoped to the org so you can't revoke someone else's. */

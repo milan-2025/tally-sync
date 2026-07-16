@@ -260,6 +260,11 @@ export class TallyClient {
   rawVouchers(companyName: string, fromDate: string, toDate: string, alterId: number): Promise<string> {
     return this.rawPost(voucherCollectionRequest(companyName, fromDate, toDate, alterId));
   }
+
+  /** Raw Day Book export — for --diagnose, to compare against the collection. */
+  rawDayBook(companyName: string, fromDate: string, toDate: string): Promise<string> {
+    return this.rawPost(dayBookRequest(companyName, fromDate, toDate));
+  }
 }
 
 // ---------------------------------------------------------------------------
