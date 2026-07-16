@@ -232,35 +232,56 @@ function extractVoucherAmount(v: unknown): number {
 /** The voucher's ledger lines, with amounts flipped to our Dr-positive convention. */
 function extractVoucherEntries(v: unknown): VoucherEntry[] {
   const out: VoucherEntry[] = [];
-  if (v && typeof v === "object") {
-    const obj = v as Record<string, unknown>;
-    for (const key of ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"]) {
-      for (const e of asArray(obj[key])) {
-        const ledgerName = fieldText(e, "LEDGERNAME");
-        if (!ledgerName) continue;
-        
-        const bankAllocations: any[] = [];
-        for (const ba of asArray((e as any)["BANKALLOCATIONS.LIST"])) {
-          bankAllocations.push({
-            date: fieldText(ba, "DATE"),
-            instrumentDate: fieldText(ba, "INSTRUMENTDATE"),
-            instrumentNumber: fieldText(ba, "INSTRUMENTNUMBER"),
-            transactionType: fieldText(ba, "TRANSACTIONTYPE"),
-            paymentFavouring: fieldText(ba, "PAYMENTFAVOURING"),
-            amount: fieldNum(ba, "AMOUNT"),
-            bankersDate: fieldText(ba, "BANKERSDATE"),
-          });
-        }
+  if (!v || typeof v !== "object") return out;
+  const obj = v as Record<string, unknown>;
 
-        // Tally native AMOUNT is Dr-negative; flip to our Dr-positive convention.
-        out.push({ 
-          ledgerName, 
-          amount: -fieldNum(e, "AMOUNT"),
-          ...(bankAllocations.length > 0 ? { bankAllocations } : {})
-        });
+  const pushEntry = (e: unknown) => {
+    const ledgerName = fieldText(e, "LEDGERNAME");
+    if (!ledgerName) return;
+
+    const bankAllocations: any[] = [];
+    for (const ba of asArray((e as any)["BANKALLOCATIONS.LIST"])) {
+      bankAllocations.push({
+        date: fieldText(ba, "DATE"),
+        instrumentDate: fieldText(ba, "INSTRUMENTDATE"),
+        instrumentNumber: fieldText(ba, "INSTRUMENTNUMBER"),
+        transactionType: fieldText(ba, "TRANSACTIONTYPE"),
+        paymentFavouring: fieldText(ba, "PAYMENTFAVOURING"),
+        amount: fieldNum(ba, "AMOUNT"),
+        bankersDate: fieldText(ba, "BANKERSDATE"),
+      });
+    }
+
+    // Tally native AMOUNT is Dr-negative; flip to our Dr-positive convention.
+    out.push({
+      ledgerName,
+      amount: -fieldNum(e, "AMOUNT"),
+      ...(bankAllocations.length > 0 ? { bankAllocations } : {}),
+    });
+  };
+
+  // 1) Direct ledger lines (party, taxes, cash/bank, etc.).
+  for (const key of ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"]) {
+    for (const e of asArray(obj[key])) pushEntry(e);
+  }
+
+  // 2) Item invoices (GST Sales/Purchase, etc.): the income/expense ledger for each
+  //    stock line lives INSIDE the inventory entry's ACCOUNTINGALLOCATIONS — not in
+  //    ALLLEDGERENTRIES. Skipping these drops the sales/purchase leg, so the voucher
+  //    can't balance and every derived balance it touches is wrong. Pull them too.
+  for (const invKey of ["ALLINVENTORYENTRIES.LIST", "INVENTORYENTRIES.LIST"]) {
+    for (const inv of asArray(obj[invKey])) {
+      if (!inv || typeof inv !== "object") continue;
+      const invObj = inv as Record<string, unknown>;
+      for (const allocKey of [
+        "ACCOUNTINGALLOCATIONS.LIST",
+        "LEDGERENTRIES.LIST",
+      ]) {
+        for (const a of asArray(invObj[allocKey])) pushEntry(a);
       }
     }
   }
+
   return out;
 }
 
