@@ -43,6 +43,18 @@ function oid(id: string) {
 /** Currency tolerance (1 paisa) for float comparisons. */
 const EPSILON = 0.01;
 
+/**
+ * Reserved Tally ledgers whose balance Tally COMPUTES rather than posting to via
+ * vouchers — so they can't be derived from `opening + Σ entries` and must be skipped
+ * during reconciliation. "Profit & Loss A/c" is the canonical one (its balance is the
+ * net profit). Reports compute these the same way Tally does (from income/expense
+ * ledgers), so excluding them from the check loses nothing.
+ */
+function isComputedLedger(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  return n === "profit & loss a/c" || n === "profit and loss a/c";
+}
+
 export interface ComputedBalance {
   name: string;
   parent: string;
@@ -249,6 +261,13 @@ export async function reconcileBalances(
   const mismatches: LedgerReconciliation[] = [];
   let trialBalanceDelta = 0;
   for (const l of ledgers) {
+    // Tally COMPUTES a few reserved ledgers rather than posting to them — e.g.
+    // "Profit & Loss A/c", whose balance is the net profit. These have no voucher
+    // entries, so `opening + Σ` can never equal Tally's figure; they're not a data
+    // problem and must not be reconciled. (Reports derive net profit from the income
+    // and expense ledgers directly, which ARE posted, so nothing is lost.)
+    if (isComputedLedger(l.name)) continue;
+
     const derived = l.openingBalance + (movement.get(l.name) ?? 0);
     trialBalanceDelta += derived;
     const diff = derived - l.closingBalance;
