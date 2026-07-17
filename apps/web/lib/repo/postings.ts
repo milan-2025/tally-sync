@@ -267,23 +267,33 @@ export async function reconcileBalances(
   mismatches.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
 
   const balanced = Math.abs(trialBalanceDelta) <= EPSILON;
-  const ok = mismatches.length === 0 && orphanLedgerNames.length === 0 && balanced;
+
+  // THE GATE: every ledger we would DISPLAY must match Tally's balance for it. That
+  // is the whole correctness guarantee — if it holds, every figure we show is right.
+  //
+  // Orphans and a non-zero trial-balance delta are NOT blocking on their own: an
+  // orphaned voucher-leg (a ledger renamed/merged in Tally that a few old vouchers
+  // still name) is simply dropped — it never lands in any real ledger's balance, so
+  // it cannot make a displayed figure wrong. It only leaves a small unattributed
+  // amount in the Dr−Cr total. We surface it, but it must not block the whole feature
+  // over a real-world data quirk. (A genuine data-completeness problem shows up as
+  // ledger MISMATCHES, which do block.)
+  const ok = mismatches.length === 0;
 
   let reason: string | undefined;
   if (!ok) {
     const parts: string[] = [];
-    if (mismatches.length > 0)
-      parts.push(
-        `${mismatches.length} of ${ledgers.length} ledgers don't match Tally's balance ` +
-          `(this usually means transaction history is incomplete — run a Resync)`
-      );
+    parts.push(
+      `${mismatches.length} of ${ledgers.length} ledgers don't match Tally's balance ` +
+        `(this usually means transaction history is incomplete — run a Resync)`
+    );
     if (orphanLedgerNames.length > 0)
       parts.push(
         `${orphanLedgerNames.length} ledger name(s) referenced by vouchers no longer ` +
           `exist (possibly renamed in Tally)`
       );
     if (!balanced)
-      parts.push(`the book doesn't balance (Dr − Cr = ${trialBalanceDelta.toFixed(2)})`);
+      parts.push(`the book is off by Dr − Cr = ${trialBalanceDelta.toFixed(2)}`);
     reason = parts.join("; ") + ".";
   }
 

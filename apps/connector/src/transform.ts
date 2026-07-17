@@ -260,25 +260,35 @@ function extractVoucherEntries(v: unknown): VoucherEntry[] {
     });
   };
 
+  // Tally emits the SAME ledger lines under multiple sibling tags (e.g. both
+  // ALLLEDGERENTRIES.LIST and LEDGERENTRIES.LIST). Reading more than one double-counts
+  // every line — which inflates the ledger balances it touches. So take the FIRST tag
+  // that is present in each group, never several.
+  const firstPresent = (o: Record<string, unknown>, keys: string[]): unknown[] => {
+    for (const k of keys) if (o[k] != null) return asArray(o[k]);
+    return [];
+  };
+
   // 1) Direct ledger lines (party, taxes, cash/bank, etc.).
-  for (const key of ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"]) {
-    for (const e of asArray(obj[key])) pushEntry(e);
+  for (const e of firstPresent(obj, ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"])) {
+    pushEntry(e);
   }
 
   // 2) Item invoices (GST Sales/Purchase, etc.): the income/expense ledger for each
   //    stock line lives INSIDE the inventory entry's ACCOUNTINGALLOCATIONS — not in
   //    ALLLEDGERENTRIES. Skipping these drops the sales/purchase leg, so the voucher
   //    can't balance and every derived balance it touches is wrong. Pull them too.
-  for (const invKey of ["ALLINVENTORYENTRIES.LIST", "INVENTORYENTRIES.LIST"]) {
-    for (const inv of asArray(obj[invKey])) {
-      if (!inv || typeof inv !== "object") continue;
-      const invObj = inv as Record<string, unknown>;
-      for (const allocKey of [
-        "ACCOUNTINGALLOCATIONS.LIST",
-        "LEDGERENTRIES.LIST",
-      ]) {
-        for (const a of asArray(invObj[allocKey])) pushEntry(a);
-      }
+  for (const inv of firstPresent(obj, [
+    "ALLINVENTORYENTRIES.LIST",
+    "INVENTORYENTRIES.LIST",
+  ])) {
+    if (!inv || typeof inv !== "object") continue;
+    const invObj = inv as Record<string, unknown>;
+    for (const a of firstPresent(invObj, [
+      "ACCOUNTINGALLOCATIONS.LIST",
+      "LEDGERENTRIES.LIST",
+    ])) {
+      pushEntry(a);
     }
   }
 
