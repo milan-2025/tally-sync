@@ -83,9 +83,13 @@ export class MockTallyClient {
     return this.listVouchers(companyName, fromDate, toDate, 0);
   }
 
-  async listVoucherAlterIds(companyName: string): Promise<number[]> {
+  async listVoucherIndex(
+    companyName: string
+  ): Promise<{ guid: string; alterId: number }[]> {
     const vs = await this.listVouchers(companyName, "", "", 0);
-    return vs.map((v) => v.alterId || 0).sort((a, b) => a - b);
+    return vs
+      .map((v) => ({ guid: v.tallyGuid, alterId: v.alterId || 0 }))
+      .sort((a, b) => a.alterId - b.alterId);
   }
 
   async listVouchersByAlterIdRange(

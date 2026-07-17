@@ -38,7 +38,7 @@ export async function probeVoucherFetch(
     // 1) Light AlterID-only fetch (small even for a huge book). Tells us how many
     //    vouchers there are without pulling the heavy entry data.
     const t0 = Date.now();
-    const alterIds = await client.listVoucherAlterIds(companyName);
+    const alterIds = (await client.listVoucherIndex(companyName)).map((x) => x.alterId);
     say(`Vouchers in book:   ${alterIds.length} (AlterID fetch, ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
     if (alterIds.length === 0) {
       say("=> Tally returned no vouchers (is the company loaded?).");

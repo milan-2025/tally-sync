@@ -142,15 +142,18 @@ export class TallyClient {
   }
 
   /**
-   * Every voucher's AlterID (no ledger entries) — a small response used to plan the
-   * chunked backfill of a large book. Returns them ascending.
+   * Every voucher's GUID + AlterID (no ledger entries) — a small response used to
+   * plan the chunked backfill AND to prune vouchers deleted in Tally. Ascending by
+   * AlterID.
    */
-  async listVoucherAlterIds(companyName: string): Promise<number[]> {
+  async listVoucherIndex(
+    companyName: string
+  ): Promise<{ guid: string; alterId: number }[]> {
     const raw = await this.rawPost(voucherAlterIdRequest(companyName));
     const data = parser.parse(raw);
     return transformVouchers(extractRows(data, "VOUCHER"))
-      .map((v) => v.alterId || 0)
-      .sort((a, b) => a - b);
+      .map((v) => ({ guid: v.tallyGuid, alterId: v.alterId || 0 }))
+      .sort((a, b) => a.alterId - b.alterId);
   }
 
   /** Vouchers with AlterID in (loAlterId, hiAlterId], WITH ledger entries. */

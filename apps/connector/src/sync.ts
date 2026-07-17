@@ -16,6 +16,7 @@ import {
   reportCompanies,
   uploadDiagnostic,
   uploadResyncProgress,
+  pruneVouchers,
 } from "./push.js";
 import { TallyClient } from "./tally.js";
 import { probeVoucherFetch } from "./diagnose.js";
@@ -42,8 +43,10 @@ export interface TallySource {
     fromDate: string,
     toDate: string
   ): Promise<VoucherDTO[]>;
-  /** Every voucher's AlterID (no entries), ascending — used to plan chunked backfill. */
-  listVoucherAlterIds(companyName: string): Promise<number[]>;
+  /** Every voucher's GUID + AlterID (no entries), ascending — plans backfill & prune. */
+  listVoucherIndex(
+    companyName: string
+  ): Promise<{ guid: string; alterId: number }[]>;
   /** Vouchers with AlterID in (lo, hi], WITH entries — one chunk of the backfill. */
   listVouchersByAlterIdRange(
     companyName: string,
@@ -251,9 +254,10 @@ async function syncCompany(
      * data is complete, so a too-narrow period never yields a wrong number.)
      */
     const CHUNK = Number(process.env.VOUCHER_CHUNK || 200);
-    const alterIds = await source.listVoucherAlterIds(company.name);
+    const index = await source.listVoucherIndex(company.name);
+    const alterIds = index.map((x) => x.alterId);
     logger.info(
-      { company: company.name, vouchers: alterIds.length, chunk: CHUNK },
+      { company: company.name, vouchers: index.length, chunk: CHUNK },
       "Backfill: planning chunked voucher pull"
     );
 
@@ -293,6 +297,20 @@ async function syncCompany(
         ledgers: newLedgers.length,
         vouchers: totalNewVouchers,
       });
+    }
+
+    // Prune vouchers deleted/cancelled in Tally: `index` is the complete current set,
+    // so anything in our DB not listed here no longer exists in Tally and would
+    // otherwise inflate balances forever. Only safe here (a full backfill), never in
+    // the delta path where we intentionally fetch just the changed vouchers.
+    if (index.length > 0) {
+      const deleted = await pruneVouchers(
+        cfg,
+        company.guid,
+        index.map((x) => x.guid).filter(Boolean)
+      );
+      if (deleted > 0)
+        logger.info({ company: company.name, deleted }, "Pruned deleted vouchers");
     }
 
     // Set the watermark once, after the whole book is in, so a mid-backfill crash

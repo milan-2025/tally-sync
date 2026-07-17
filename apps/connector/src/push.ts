@@ -181,6 +181,30 @@ export async function uploadResyncProgress(
   }
 }
 
+/**
+ * After a full backfill, tell the server the COMPLETE set of current voucher GUIDs so
+ * it can delete vouchers that were removed/cancelled in Tally (which we'd otherwise
+ * keep forever, inflating balances). Best-effort. Skips an empty set as a safety.
+ */
+export async function pruneVouchers(
+  cfg: Config,
+  companyGuid: string,
+  guids: string[]
+): Promise<number> {
+  if (guids.length === 0) return 0;
+  try {
+    const res = await axios.post(
+      `${cfg.apiBaseUrl.replace(/\/$/, "")}/api/ingest/prune`,
+      { companyGuid, guids },
+      { headers: { Authorization: `Bearer ${cfg.deviceToken}` }, timeout: 60_000 }
+    );
+    return (res.data?.deleted as number) ?? 0;
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, "Voucher prune failed (continuing)");
+    return 0;
+  }
+}
+
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
