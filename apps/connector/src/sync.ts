@@ -43,10 +43,14 @@ export interface TallySource {
     fromDate: string,
     toDate: string
   ): Promise<VoucherDTO[]>;
-  /** Every voucher's GUID + AlterID (no entries), ascending — plans backfill & prune. */
+  /**
+   * Every voucher's GUID + AlterID + date (no entries), ascending — plans the chunked
+   * backfill and scopes the prune. Covers only Tally's currently LOADED period, so the
+   * dates tell callers which window this result is authoritative for.
+   */
   listVoucherIndex(
     companyName: string
-  ): Promise<{ guid: string; alterId: number }[]>;
+  ): Promise<{ guid: string; alterId: number; date: string }[]>;
   /** Vouchers with AlterID in (lo, hi], WITH entries — one chunk of the backfill. */
   listVouchersByAlterIdRange(
     companyName: string,
@@ -299,18 +303,28 @@ async function syncCompany(
       });
     }
 
-    // Prune vouchers deleted/cancelled in Tally: `index` is the complete current set,
-    // so anything in our DB not listed here no longer exists in Tally and would
-    // otherwise inflate balances forever. Only safe here (a full backfill), never in
-    // the delta path where we intentionally fetch just the changed vouchers.
-    if (index.length > 0) {
+    // Prune vouchers deleted/cancelled in Tally — ONLY within the window this fetch
+    // actually covered.
+    //
+    // Tally returns just the vouchers in its CURRENTLY LOADED PERIOD (it ignores the
+    // dates we ask for), so `index` is NOT the whole book. Pruning everything outside
+    // it deleted a full prior year of history once — never again. We derive the
+    // covered window from the dates Tally returned and prune strictly inside it, so
+    // history outside the loaded period is untouched.
+    const dates = index.map((x) => x.date).filter(Boolean).sort();
+    if (index.length > 0 && dates.length > 0) {
       const deleted = await pruneVouchers(
         cfg,
         company.guid,
-        index.map((x) => x.guid).filter(Boolean)
+        index.map((x) => x.guid).filter(Boolean),
+        dates[0],
+        dates[dates.length - 1]
       );
       if (deleted > 0)
-        logger.info({ company: company.name, deleted }, "Pruned deleted vouchers");
+        logger.info(
+          { company: company.name, deleted, window: `${dates[0]}..${dates[dates.length - 1]}` },
+          "Pruned vouchers deleted in Tally (within fetched window)"
+        );
     }
 
     // Set the watermark once, after the whole book is in, so a mid-backfill crash

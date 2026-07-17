@@ -189,13 +189,15 @@ export async function uploadResyncProgress(
 export async function pruneVouchers(
   cfg: Config,
   companyGuid: string,
-  guids: string[]
+  guids: string[],
+  from: string,
+  to: string
 ): Promise<number> {
-  if (guids.length === 0) return 0;
+  if (guids.length === 0 || !from || !to) return 0;
   try {
     const res = await axios.post(
       `${cfg.apiBaseUrl.replace(/\/$/, "")}/api/ingest/prune`,
-      { companyGuid, guids },
+      { companyGuid, guids, from, to },
       { headers: { Authorization: `Bearer ${cfg.deviceToken}` }, timeout: 60_000 }
     );
     return (res.data?.deleted as number) ?? 0;

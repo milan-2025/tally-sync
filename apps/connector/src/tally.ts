@@ -142,17 +142,21 @@ export class TallyClient {
   }
 
   /**
-   * Every voucher's GUID + AlterID (no ledger entries) — a small response used to
-   * plan the chunked backfill AND to prune vouchers deleted in Tally. Ascending by
-   * AlterID.
+   * Every voucher's GUID + AlterID + date (no ledger entries) — a small response used
+   * to plan the chunked backfill AND to prune vouchers deleted in Tally.
+   *
+   * CRITICAL: this returns only the vouchers in Tally's CURRENTLY LOADED PERIOD, not
+   * the whole book (Tally ignores the SVFROMDATE/SVTODATE we ask for and answers for
+   * the loaded period). The dates come back so callers can tell which window this
+   * result actually covers — pruning outside it would delete real history.
    */
   async listVoucherIndex(
     companyName: string
-  ): Promise<{ guid: string; alterId: number }[]> {
+  ): Promise<{ guid: string; alterId: number; date: string }[]> {
     const raw = await this.rawPost(voucherAlterIdRequest(companyName));
     const data = parser.parse(raw);
     return transformVouchers(extractRows(data, "VOUCHER"))
-      .map((v) => ({ guid: v.tallyGuid, alterId: v.alterId || 0 }))
+      .map((v) => ({ guid: v.tallyGuid, alterId: v.alterId || 0, date: v.date }))
       .sort((a, b) => a.alterId - b.alterId);
   }
 
@@ -467,7 +471,7 @@ function voucherAlterIdRequest(companyName: string): string {
       <TDL><TDLMESSAGE>
         <COLLECTION NAME="TallySyncVchIds" ISMODIFY="No">
           <TYPE>Voucher</TYPE>
-          <FETCH>Guid, AlterID</FETCH>
+          <FETCH>Guid, AlterID, Date</FETCH>
         </COLLECTION>
       </TDLMESSAGE></TDL>
     </DESC>

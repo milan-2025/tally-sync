@@ -85,10 +85,10 @@ export class MockTallyClient {
 
   async listVoucherIndex(
     companyName: string
-  ): Promise<{ guid: string; alterId: number }[]> {
+  ): Promise<{ guid: string; alterId: number; date: string }[]> {
     const vs = await this.listVouchers(companyName, "", "", 0);
     return vs
-      .map((v) => ({ guid: v.tallyGuid, alterId: v.alterId || 0 }))
+      .map((v) => ({ guid: v.tallyGuid, alterId: v.alterId || 0, date: v.date }))
       .sort((a, b) => a.alterId - b.alterId);
   }
 
