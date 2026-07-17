@@ -13,6 +13,9 @@ import {
   computeMovementMap,
   reconcileBalances,
   getOpeningBasis,
+  isAccountingVoucherType,
+  isSalesVoucherType,
+  isPurchaseVoucherType,
 } from "@/lib/repo/postings";
 
 /**
@@ -333,8 +336,12 @@ export async function getOverview(
   let periodPurchases = 0;
   let periodExpenses = 0;
   for (const v of periodVouchers) {
-    if (v.voucherType === "Sales") periodSales += v.amount;
-    else if (v.voucherType === "Purchase") periodPurchases += v.amount;
+    // Orders/memos carry ledger lines but never post — they're not activity.
+    if (!isAccountingVoucherType(v.voucherType)) continue;
+    // Voucher types are user-named in Tally ("SALE GST", "Purchase GST", …), so match
+    // on the word rather than an exact "Sales"/"Purchase" string.
+    if (isSalesVoucherType(v.voucherType)) periodSales += v.amount;
+    else if (isPurchaseVoucherType(v.voucherType)) periodPurchases += v.amount;
     for (const e of v.entries ?? []) {
       if (e.amount > 0 && expenseLedgers.has(e.ledgerName.trim().toLowerCase()))
         periodExpenses += e.amount;

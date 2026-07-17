@@ -56,6 +56,30 @@ const EPSILON = 0.01;
 const NON_ACCOUNTING_VOUCHER_TYPES =
   /^\s*(sales?\s*order|purchase\s*order|quotation|delivery\s*note|receipt\s*note|rejection\s*(in|out)|stock\s*journal|physical\s*stock|memorandum|reversing\s*journal|material\s*(in|out)|job\s*work\s*(in|out)\s*order)\s*$/i;
 
+/** True when this voucher type actually posts to ledgers (i.e. isn't an order/memo). */
+export function isAccountingVoucherType(voucherType: string): boolean {
+  return !NON_ACCOUNTING_VOUCHER_TYPES.test(voucherType ?? "");
+}
+
+/**
+ * Does this voucher type represent a sale / a purchase?
+ *
+ * Tally voucher types are user-named: this book uses "SALE GST", "GST SALE" and
+ * "Purchase GST" rather than the stock "Sales"/"Purchase". Matching those exact words
+ * (as we used to) reported Sales of zero on a book full of sales. Match on the word
+ * instead, and only for types that actually post — so "Sales Order" is never counted
+ * as a sale.
+ */
+export function isSalesVoucherType(voucherType: string): boolean {
+  const t = voucherType ?? "";
+  return isAccountingVoucherType(t) && /\bsales?\b/i.test(t.replace(/[_-]/g, " "));
+}
+
+export function isPurchaseVoucherType(voucherType: string): boolean {
+  const t = voucherType ?? "";
+  return isAccountingVoucherType(t) && /purchas/i.test(t);
+}
+
 /** Match clause restricting an aggregation to real, ledger-posting vouchers. */
 function accountingVouchersOnly(): Record<string, unknown> {
   return { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } };
