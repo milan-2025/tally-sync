@@ -54,6 +54,11 @@ const payloadSchema = z.discriminatedUnion("entityType", [
     entityType: z.literal("ledger"),
     records: z.array(ledgerSchema),
     maxAlterId: z.number(),
+    /** Date the opening balances are stated as at (see upsertLedgers). */
+    openingAsOf: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
   }),
   z.object({
     tenantId: z.string().optional(),
@@ -100,12 +105,14 @@ export async function POST(req: Request) {
   const { orgId } = tenant;
   const { companyGuid, companyName, entityType, records, maxAlterId } =
     parsed.data;
+  const openingAsOf =
+    parsed.data.entityType === "ledger" ? parsed.data.openingAsOf : undefined;
 
   await upsertCompany(orgId, companyGuid, companyName || companyGuid);
 
   const result =
     entityType === "ledger"
-      ? await upsertLedgers(orgId, companyGuid, records)
+      ? await upsertLedgers(orgId, companyGuid, records, openingAsOf)
       : entityType === "group"
         ? await upsertGroups(orgId, companyGuid, records)
         : await upsertVouchers(orgId, companyGuid, records);

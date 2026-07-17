@@ -114,6 +114,16 @@ export interface TallyCompanyDoc {
   companyGuid: string;
   companyName: string;
   isActive: boolean;
+  /**
+   * The date every `Ledger.openingBalance` for this company is stated AS AT — the
+   * start of the Tally period those figures were captured under.
+   *
+   * Derived balances are `openingBalance + Σ(entries dated >= openingAsOf)`, so this
+   * is what keeps the maths honest when Tally's loaded period changes. Also the
+   * earliest date we can compute a balance for: ask for anything before it and we
+   * have no opening to build on, so we say so rather than guess.
+   */
+  openingAsOf?: Date | null;
   updatedAt: Date;
 }
 
@@ -123,6 +133,7 @@ const TallyCompanySchema = new Schema<TallyCompanyDoc>({
   companyGuid: { type: String, required: true },
   companyName: { type: String, required: true },
   isActive: { type: Boolean, default: true },
+  openingAsOf: { type: Date, default: null },
   updatedAt: { type: Date, default: Date.now },
 });
 TallyCompanySchema.index({ orgId: 1, companyGuid: 1 }, { unique: true });

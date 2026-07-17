@@ -158,6 +158,26 @@ async function syncCompany(
     counts: { ledgers: number; vouchers: number }
   ) => Promise<void>
 ): Promise<{ groups: number; ledgers: number; vouchers: number }> {
+  const firstVoucherSync = cstate.voucherAlterId === 0;
+
+  /**
+   * On a full backfill, read the voucher index UP FRONT so we know which window Tally
+   * is actually serving before we touch anything. Its earliest date is the basis for
+   * the opening balances Tally will report (it states them as at the start of the
+   * loaded period), and it also plans the chunked pull and scopes the prune.
+   *
+   * On a delta cycle we skip it: the basis is unknown, so openings are left alone
+   * rather than being redefined by whatever period happens to be open in Tally.
+   */
+  const voucherIndex = firstVoucherSync
+    ? await source.listVoucherIndex(company.name)
+    : null;
+  const coveredDates = (voucherIndex ?? [])
+    .map((x) => x.date)
+    .filter(Boolean)
+    .sort();
+  const openingAsOf = coveredDates[0];
+
   // --- Groups (delta by AlterID; used to classify ledgers by nature) ---
   const allGroups = await source.listGroups(company.name);
   if (
@@ -225,6 +245,10 @@ async function syncCompany(
       entityType: "ledger",
       records: newLedgers,
       maxAlterId,
+      // Only set on a full backfill, where we know the window Tally served and
+      // therefore what its opening balances are stated as at. Omitted on deltas so
+      // the server leaves existing openings (and their basis) untouched.
+      ...(openingAsOf ? { openingAsOf } : {}),
     });
     cstate.ledgerAlterId = Math.max(cstate.ledgerAlterId, maxAlterId);
     logger.info({ company: company.name, pushed: newLedgers.length, ...res }, "Synced ledgers");
@@ -235,9 +259,8 @@ async function syncCompany(
   // Accounts (groups + ledgers) done; transactions next — the long part.
   await onPhase?.("accounts", { ledgers: newLedgers.length, vouchers: 0 });
 
-  // --- Vouchers (delta by AlterID, chunked by date on first run) ---
+  // --- Vouchers (delta by AlterID, chunked on first run) ---
   let totalNewVouchers = 0;
-  const firstVoucherSync = cstate.voucherAlterId === 0;
 
   if (firstVoucherSync) {
     /**
@@ -258,7 +281,7 @@ async function syncCompany(
      * data is complete, so a too-narrow period never yields a wrong number.)
      */
     const CHUNK = Number(process.env.VOUCHER_CHUNK || 200);
-    const index = await source.listVoucherIndex(company.name);
+    const index = voucherIndex ?? [];
     const alterIds = index.map((x) => x.alterId);
     logger.info(
       { company: company.name, vouchers: index.length, chunk: CHUNK },
@@ -311,8 +334,8 @@ async function syncCompany(
     // it deleted a full prior year of history once — never again. We derive the
     // covered window from the dates Tally returned and prune strictly inside it, so
     // history outside the loaded period is untouched.
-    const dates = index.map((x) => x.date).filter(Boolean).sort();
-    if (index.length > 0 && dates.length > 0) {
+    if (index.length > 0 && coveredDates.length > 0) {
+      const dates = coveredDates;
       const deleted = await pruneVouchers(
         cfg,
         company.guid,

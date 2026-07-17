@@ -12,6 +12,7 @@ import {
   computeBalanceMap,
   computeMovementMap,
   reconcileBalances,
+  getOpeningBasis,
 } from "@/lib/repo/postings";
 
 /**
@@ -219,6 +220,24 @@ export async function getOverview(
 
   // Gate: never derive from postings we haven't proven against Tally.
   if (dateFiltered) {
+    // Can't state a balance earlier than the opening figures themselves — see
+    // getOpeningBasis. Say so instead of deriving something meaningless.
+    const basis = await getOpeningBasis(tenantId, companyGuid);
+    if (basis && end < basis) {
+      const d = basis.toISOString().slice(0, 10);
+      return {
+        status: "blocked",
+        reason:
+          `We only hold balances from ${d} onwards — Tally reports opening balances ` +
+          `as at the start of the period it has open, and earlier activity is already ` +
+          `folded into them. To go back further, open the wider period in TallyPrime ` +
+          `(Alt+F2) and run a Resync.`,
+        mismatches: [],
+        orphanLedgerNames: [],
+        ledgerCount: 0,
+      };
+    }
+
     const recon = await reconcileBalances(tenantId, companyGuid);
     if (!recon.ok) {
       return {

@@ -104,6 +104,17 @@ export interface PushPayload {
   records: LedgerDTO[] | VoucherDTO[] | GroupDTO[];
   /** Highest AlterID contained in this batch; advances the sync watermark. */
   maxAlterId: number;
+  /**
+   * Ledger pushes only. The date Tally's `OpeningBalance` figures are stated AS AT —
+   * i.e. the start of the period currently loaded in Tally.
+   *
+   * Tally reports opening balances relative to its LOADED PERIOD, not the start of the
+   * books: with FY2026-27 open it returns the balance as at 1-Apr-2026. So an opening
+   * is meaningless without knowing its basis date — pair them, or a later narrow-window
+   * sync silently redefines every derived balance. Sent only on a full backfill (where
+   * the basis is known); omitted on delta cycles, which then must not touch openings.
+   */
+  openingAsOf?: string;
 }
 
 export interface IngestResponse {

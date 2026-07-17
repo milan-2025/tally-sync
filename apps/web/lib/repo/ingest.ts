@@ -25,41 +25,81 @@ export interface IngestResult {
   modified: number;
 }
 
-/** Upsert a batch of ledgers for one org+company, keyed on the unique index. */
+/**
+ * Upsert a batch of ledgers for one org+company, keyed on the unique index.
+ *
+ * `openingAsOf` is the date the incoming `openingBalance` figures are stated as at —
+ * i.e. the start of the Tally period the connector read them under. It governs whether
+ * we accept those openings at all:
+ *
+ *  - **omitted** (a delta cycle, basis unknown) → openings are left untouched.
+ *  - **wider or equal** to what we already have (an earlier basis) → accept; this is a
+ *    better foundation and lets us answer earlier dates.
+ *  - **narrower** (a later basis, e.g. someone had only the current FY open in Tally)
+ *    → REJECT the openings and keep the existing basis. Otherwise a casual resync on a
+ *    narrow window would redefine every opening and silently double-count the history
+ *    we already hold.
+ *
+ * Closing balances and the rest of the ledger always update — those are "as of now"
+ * and don't depend on the loaded period.
+ */
 export async function upsertLedgers(
   tenantId: string,
   companyGuid: string,
-  records: LedgerDTO[]
+  records: LedgerDTO[],
+  openingAsOf?: string
 ): Promise<IngestResult> {
   await connectToDatabase();
   if (records.length === 0) return { upserted: 0, modified: 0 };
 
   const orgId = oid(tenantId);
   const now = new Date();
-  const ops = records.map((r) => ({
-    updateOne: {
-      filter: { orgId, companyGuid, tallyGuid: r.tallyGuid },
-      update: {
-        $set: {
-          orgId,
-          companyGuid,
-          tallyGuid: r.tallyGuid,
-          name: r.name,
-          parent: r.parent,
-          closingBalance: r.closingBalance,
-          openingBalance: r.openingBalance,
-          alterId: r.alterId,
-          gstin: r.gstin,
-          state: r.state,
-          pan: r.pan,
-          updatedAt: now,
-        },
+
+  const incoming = openingAsOf ? new Date(`${openingAsOf}T00:00:00.000Z`) : null;
+  const company = await TallyCompany.findOne({ orgId, companyGuid })
+    .select("openingAsOf")
+    .lean();
+  const existing = company?.openingAsOf ? new Date(company.openingAsOf) : null;
+
+  // Accept openings only when we know their basis AND it isn't a downgrade.
+  const acceptOpenings =
+    !!incoming && !Number.isNaN(incoming.getTime()) && (!existing || incoming <= existing);
+
+  const ops = records.map((r) => {
+    const $set: Record<string, unknown> = {
+      orgId,
+      companyGuid,
+      tallyGuid: r.tallyGuid,
+      name: r.name,
+      parent: r.parent,
+      closingBalance: r.closingBalance,
+      alterId: r.alterId,
+      gstin: r.gstin,
+      state: r.state,
+      pan: r.pan,
+      updatedAt: now,
+    };
+    if (acceptOpenings) $set.openingBalance = r.openingBalance;
+    return {
+      updateOne: {
+        filter: { orgId, companyGuid, tallyGuid: r.tallyGuid },
+        // A brand-new ledger still needs a value, even if we're not trusting the
+        // basis for updates.
+        update: acceptOpenings
+          ? { $set }
+          : { $set, $setOnInsert: { openingBalance: r.openingBalance } },
+        upsert: true,
       },
-      upsert: true,
-    },
-  }));
+    };
+  });
 
   const res = await Ledger.bulkWrite(ops, { ordered: false });
+  if (acceptOpenings && incoming) {
+    await TallyCompany.updateOne(
+      { orgId, companyGuid },
+      { $set: { openingAsOf: incoming } }
+    );
+  }
   return { upserted: res.upsertedCount, modified: res.modifiedCount };
 }
 

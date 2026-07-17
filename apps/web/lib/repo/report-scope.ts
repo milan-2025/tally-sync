@@ -1,4 +1,4 @@
-import { reconcileBalances } from "@/lib/repo/postings";
+import { reconcileBalances, getOpeningBasis } from "@/lib/repo/postings";
 import type { DateRange } from "@/lib/date-range";
 import type { ReconciliationDiagnostics } from "@tally-sync/shared";
 
@@ -47,6 +47,27 @@ export async function resolveReportScope(
 ): Promise<ReportScope> {
   if (!range.filtered) {
     return { status: "live", asOf: undefined, period: undefined, filtered: false };
+  }
+
+  // We can't state a balance for a date earlier than the opening figures themselves:
+  // Tally reports openings as at the start of whatever period was loaded when we last
+  // read them, and everything before that is already inside those numbers. Say so
+  // rather than derive something meaningless.
+  const basis = await getOpeningBasis(tenantId, companyGuid);
+  const asOfWanted = range.to ?? new Date();
+  if (basis && asOfWanted < basis) {
+    const d = basis.toISOString().slice(0, 10);
+    return {
+      status: "blocked",
+      reason:
+        `We only hold balances from ${d} onwards — Tally reports opening balances ` +
+        `as at the start of the period it has open, and earlier activity is already ` +
+        `folded into them. To go back further, open the wider period in TallyPrime ` +
+        `(Alt+F2) and run a Resync.`,
+      mismatches: [],
+      orphanLedgerNames: [],
+      ledgerCount: 0,
+    };
   }
 
   const recon = await reconcileBalances(tenantId, companyGuid);
