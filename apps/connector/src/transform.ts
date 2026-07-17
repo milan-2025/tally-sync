@@ -269,27 +269,16 @@ function extractVoucherEntries(v: unknown): VoucherEntry[] {
     return [];
   };
 
-  // 1) Direct ledger lines (party, taxes, cash/bank, etc.).
+  // The voucher's ledger postings. ALLLEDGERENTRIES.LIST is Tally's COMPLETE
+  // accounting view — for an item invoice it already includes the sales/purchase
+  // ledger derived from the stock lines. So we read exactly ONE ledger list here and
+  // must NOT also add the inventory's ACCOUNTINGALLOCATIONS: those are the same sales
+  // postings in a per-item form, and adding them double-posts the income/expense leg
+  // (observed: GST item invoices came back with "Sale Gst" twice, unbalanced by the
+  // taxable value). ALLLEDGERENTRIES is authoritative; take it if present, else the
+  // plain LEDGERENTRIES.LIST.
   for (const e of firstPresent(obj, ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"])) {
     pushEntry(e);
-  }
-
-  // 2) Item invoices (GST Sales/Purchase, etc.): the income/expense ledger for each
-  //    stock line lives INSIDE the inventory entry's ACCOUNTINGALLOCATIONS — not in
-  //    ALLLEDGERENTRIES. Skipping these drops the sales/purchase leg, so the voucher
-  //    can't balance and every derived balance it touches is wrong. Pull them too.
-  for (const inv of firstPresent(obj, [
-    "ALLINVENTORYENTRIES.LIST",
-    "INVENTORYENTRIES.LIST",
-  ])) {
-    if (!inv || typeof inv !== "object") continue;
-    const invObj = inv as Record<string, unknown>;
-    for (const a of firstPresent(invObj, [
-      "ACCOUNTINGALLOCATIONS.LIST",
-      "LEDGERENTRIES.LIST",
-    ])) {
-      pushEntry(a);
-    }
   }
 
   return out;
