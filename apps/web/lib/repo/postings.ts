@@ -44,6 +44,24 @@ function oid(id: string) {
 const EPSILON = 0.01;
 
 /**
+ * Tally voucher types that do NOT post to the ledger.
+ *
+ * Orders (Sales/Purchase Order, Quotation), delivery/receipt notes, and inventory-only
+ * or memo vouchers are commitments or stock movements — Tally never includes them in a
+ * ledger's balance. They DO carry party/ledger lines in the XML though, so counting
+ * them inflates balances: e.g. a party whose only voucher was a Sales Order derived
+ * ₹141,600 while Tally reported ₹0, and another was out by exactly the sum of its
+ * three Sales Orders. Excluded from every derived figure so we match Tally.
+ */
+const NON_ACCOUNTING_VOUCHER_TYPES =
+  /^\s*(sales?\s*order|purchase\s*order|quotation|delivery\s*note|receipt\s*note|rejection\s*(in|out)|stock\s*journal|physical\s*stock|memorandum|reversing\s*journal|material\s*(in|out)|job\s*work\s*(in|out)\s*order)\s*$/i;
+
+/** Match clause restricting an aggregation to real, ledger-posting vouchers. */
+function accountingVouchersOnly(): Record<string, unknown> {
+  return { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } };
+}
+
+/**
  * Reserved Tally ledgers whose balance Tally COMPUTES rather than posting to via
  * vouchers — so they can't be derived from `opening + Σ entries` and must be skipped
  * during reconciliation. "Profit & Loss A/c" is the canonical one (its balance is the
@@ -79,7 +97,11 @@ export async function computeLedgerBalances(
   await connectToDatabase();
   const orgId = oid(tenantId);
 
-  const match: Record<string, unknown> = { orgId, companyGuid };
+  const match: Record<string, unknown> = {
+    orgId,
+    companyGuid,
+    ...accountingVouchersOnly(),
+  };
   if (asOf) match.date = { $lte: asOf };
 
   const [ledgers, sums] = await Promise.all([
@@ -120,7 +142,14 @@ export async function computePeriodMovements(
   const [ledgers, sums] = await Promise.all([
     Ledger.find({ orgId, companyGuid }).select("name parent").lean(),
     Voucher.aggregate<{ _id: string; total: number }>([
-      { $match: { orgId, companyGuid, date: { $gte: start, $lte: end } } },
+      {
+        $match: {
+          orgId,
+          companyGuid,
+          date: { $gte: start, $lte: end },
+          ...accountingVouchersOnly(),
+        },
+      },
       { $unwind: "$entries" },
       { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
     ]),
@@ -171,6 +200,7 @@ export async function computeLedgerBalance(
     orgId,
     companyGuid,
     "entries.ledgerName": ledgerName,
+    ...accountingVouchersOnly(),
   };
   if (asOf) match.date = { $lte: asOf };
 
@@ -246,7 +276,7 @@ export async function reconcileBalances(
       .select("name parent openingBalance closingBalance")
       .lean(),
     Voucher.aggregate<{ _id: string; total: number }>([
-      { $match: { orgId, companyGuid } },
+      { $match: { orgId, companyGuid, ...accountingVouchersOnly() } },
       { $unwind: "$entries" },
       { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
     ]),
