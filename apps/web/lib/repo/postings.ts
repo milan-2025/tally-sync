@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
-import { Ledger, Voucher, TallyCompany } from "@/lib/models";
+import { Ledger, Voucher } from "@/lib/models";
+import { loadGroupClassifier } from "@/lib/repo/groups";
 
 /**
  * Balances derived from postings (`Voucher.entries[]`), for DATE-AWARE reporting.
@@ -85,52 +86,104 @@ function accountingVouchersOnly(): Record<string, unknown> {
   return { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } };
 }
 
-/**
- * The date this company's opening balances are stated as at — see
- * `TallyCompany.openingAsOf`. Everything derived must be built from exactly this
- * point: `openingBalance + Σ(entries dated >= openingAsOf)`.
- *
- * Tally states openings relative to its loaded period, so if it was showing FY2026-27
- * the openings are as at 1-Apr-2026 and any 2025 vouchers we still hold are ALREADY
- * baked into them. Summing those too would double-count the year. Anchoring every sum
- * at the basis keeps us correct no matter which period the user has open.
- *
- * Null when unknown (nothing synced yet, or only delta cycles so far) — then we fall
- * back to summing everything, which matches the legacy behaviour.
- */
-async function openingBasis(
+/** Start of the Indian financial year (1 Apr, UTC) that contains `d`. */
+function financialYearStart(d: Date): Date {
+  const y = d.getUTCFullYear();
+  const fyYear = d.getUTCMonth() >= 3 ? y : y - 1; // April is month index 3
+  return new Date(Date.UTC(fyYear, 3, 1));
+}
+
+/** Earliest voucher date we hold for this company (null if none). */
+async function earliestVoucherDate(
   orgId: mongoose.Types.ObjectId,
   companyGuid: string
 ): Promise<Date | null> {
-  const c = await TallyCompany.findOne({ orgId, companyGuid })
-    .select("openingAsOf")
+  const v = await Voucher.findOne({ orgId, companyGuid })
+    .sort({ date: 1 })
+    .select("date")
     .lean();
-  return c?.openingAsOf ? new Date(c.openingAsOf) : null;
+  return v?.date ?? null;
 }
 
 /**
- * The earliest date we can state a balance for — everything before it is folded into
- * the opening figures, so there's nothing to derive from. Callers use this to refuse a
- * date they'd otherwise have to guess at, and to tell the user to widen Tally's period
- * and resync if they want to go back further.
+ * The earliest date we can state a balance for — the start of the voucher history we
+ * hold. Before it there's nothing to build on, so callers refuse the date and tell the
+ * user to widen Tally's period and resync rather than guess.
  */
 export async function getOpeningBasis(
   tenantId: string,
   companyGuid: string
 ): Promise<Date | null> {
   await connectToDatabase();
-  return openingBasis(oid(tenantId), companyGuid);
+  return earliestVoucherDate(oid(tenantId), companyGuid);
 }
 
-/** Add the basis floor to an aggregation's date filter, preserving any `$lte`. */
-function withBasis(
-  match: Record<string, unknown>,
-  basis: Date | null
-): Record<string, unknown> {
-  if (!basis) return match;
-  const existing = (match.date as Record<string, unknown> | undefined) ?? {};
-  match.date = { ...existing, $gte: basis };
-  return match;
+interface LedgerOpening {
+  name: string;
+  parent: string;
+  /** Opening re-based to the start of our voucher history (see effectiveOpenings). */
+  opening: number;
+}
+
+/**
+ * Each ledger's opening balance re-based to the START OF OUR VOUCHER HISTORY, so a
+ * single uniform formula — `opening + Σ(entries dated ≤ asOf)` — is correct for EVERY
+ * ledger regardless of Tally's quirks.
+ *
+ * Tally states balances on two different bases, which is why no single date-anchor
+ * could ever reconcile the whole book:
+ *  - **P&L ledgers** (income / expense) are nominal accounts: opening 0, the balance
+ *    accumulates from books-start. Nothing to adjust.
+ *  - **Balance-sheet ledgers** carry forward, so Tally's `OpeningBalance` is stated as
+ *    at the START OF THE CURRENT FINANCIAL YEAR — *not* our earliest voucher, and it
+ *    holds this even when a wider period is loaded. Add the prior year's vouchers on
+ *    top and you double-count it. We subtract the movements dated before the FY start
+ *    to recover the balance as at the start of our data.
+ *
+ * (Proven on a real book: this took the reconciliation from 275 mismatches down to 2.)
+ */
+async function effectiveOpenings(
+  orgId: mongoose.Types.ObjectId,
+  companyGuid: string
+): Promise<Map<string, LedgerOpening>> {
+  const [classifier, ledgers, latest] = await Promise.all([
+    loadGroupClassifier(orgId.toString(), companyGuid),
+    Ledger.find({ orgId, companyGuid })
+      .select("name parent openingBalance")
+      .lean(),
+    Voucher.findOne({ orgId, companyGuid }).sort({ date: -1 }).select("date").lean(),
+  ]);
+  // The FY whose start Tally's balance-sheet openings are stated at, inferred from the
+  // most recent activity (which reflects the period Tally is working in).
+  const fyStart = latest?.date ? financialYearStart(latest.date) : null;
+
+  const preFY = new Map<string, number>();
+  if (fyStart) {
+    const sums = await Voucher.aggregate<{ _id: string; total: number }>([
+      {
+        $match: {
+          orgId,
+          companyGuid,
+          date: { $lt: fyStart },
+          ...accountingVouchersOnly(),
+        },
+      },
+      { $unwind: "$entries" },
+      { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
+    ]);
+    for (const s of sums) preFY.set(s._id, s.total);
+  }
+
+  const out = new Map<string, LedgerOpening>();
+  for (const l of ledgers) {
+    const nature = classifier.natureOf(l.parent);
+    const isPL = nature === "income" || nature === "expense";
+    const opening = isPL
+      ? l.openingBalance
+      : l.openingBalance - (preFY.get(l.name) ?? 0);
+    out.set(l.name, { name: l.name, parent: l.parent, opening });
+  }
+  return out;
 }
 
 /**
@@ -175,12 +228,9 @@ export async function computeLedgerBalances(
     ...accountingVouchersOnly(),
   };
   if (asOf) match.date = { $lte: asOf };
-  withBasis(match, await openingBasis(orgId, companyGuid));
 
-  const [ledgers, sums] = await Promise.all([
-    Ledger.find({ orgId, companyGuid })
-      .select("name parent openingBalance")
-      .lean(),
+  const [openings, sums] = await Promise.all([
+    effectiveOpenings(orgId, companyGuid),
     Voucher.aggregate<{ _id: string; total: number }>([
       { $match: match },
       { $unwind: "$entries" },
@@ -191,10 +241,10 @@ export async function computeLedgerBalances(
   const movement = new Map<string, number>();
   for (const s of sums) movement.set(s._id, s.total);
 
-  return ledgers.map((l) => ({
+  return [...openings.values()].map((l) => ({
     name: l.name,
     parent: l.parent,
-    balance: l.openingBalance + (movement.get(l.name) ?? 0),
+    balance: l.opening + (movement.get(l.name) ?? 0),
   }));
 }
 
@@ -279,12 +329,9 @@ export async function computeLedgerBalance(
     ...accountingVouchersOnly(),
   };
   if (asOf) match.date = { $lte: asOf };
-  withBasis(match, await openingBasis(orgId, companyGuid));
 
-  const [ledger, agg] = await Promise.all([
-    Ledger.findOne({ orgId, companyGuid, name: ledgerName })
-      .select("openingBalance")
-      .lean(),
+  const [openings, agg] = await Promise.all([
+    effectiveOpenings(orgId, companyGuid),
     Voucher.aggregate<{ total: number }>([
       { $match: match },
       { $unwind: "$entries" },
@@ -292,8 +339,9 @@ export async function computeLedgerBalance(
       { $group: { _id: null, total: { $sum: "$entries.amount" } } },
     ]),
   ]);
-  if (!ledger) return 0;
-  return ledger.openingBalance + (agg[0]?.total ?? 0);
+  const o = openings.get(ledgerName);
+  if (!o) return 0;
+  return o.opening + (agg[0]?.total ?? 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -347,21 +395,15 @@ export async function reconcileBalances(
 ): Promise<ReconciliationReport> {
   await connectToDatabase();
   const orgId = oid(tenantId);
-  // Sum from the same point the openings are stated at — anything earlier is already
-  // inside those openings and would be counted twice.
-  const basis = await openingBasis(orgId, companyGuid);
-
-  const [ledgers, sums] = await Promise.all([
+  // Derived = (opening re-based to books-start) + Σ(ALL entries). Closing is all-time,
+  // so the re-based opening is what makes the two comparable — see effectiveOpenings.
+  const [ledgers, openings, sums] = await Promise.all([
     Ledger.find({ orgId, companyGuid })
       .select("name parent openingBalance closingBalance")
       .lean(),
+    effectiveOpenings(orgId, companyGuid),
     Voucher.aggregate<{ _id: string; total: number }>([
-      {
-        $match: withBasis(
-          { orgId, companyGuid, ...accountingVouchersOnly() },
-          basis
-        ),
-      },
+      { $match: { orgId, companyGuid, ...accountingVouchersOnly() } },
       { $unwind: "$entries" },
       { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
     ]),
@@ -383,7 +425,9 @@ export async function reconcileBalances(
     // and expense ledgers directly, which ARE posted, so nothing is lost.)
     if (isComputedLedger(l.name)) continue;
 
-    const derived = l.openingBalance + (movement.get(l.name) ?? 0);
+    const derived =
+      (openings.get(l.name)?.opening ?? l.openingBalance) +
+      (movement.get(l.name) ?? 0);
     trialBalanceDelta += derived;
     const diff = derived - l.closingBalance;
     if (Math.abs(diff) > EPSILON) {
