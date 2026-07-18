@@ -220,11 +220,17 @@ export interface VoucherReportRow {
   amount: number;
 }
 
-/** Vouchers of the given types, optionally restricted to a date period. */
+/**
+ * Vouchers matching a voucher-type clause, optionally restricted to a date period.
+ *
+ * `typeMatch` is a MongoDB fragment (e.g. `salesVoucherMatch()`), NOT an exact-name
+ * list. Tally voucher types are user-named — this book calls sales "SALE GST" — so an
+ * exact `{ $in: ["Sales"] }` returned just one row on a book of 800 sales.
+ */
 export async function voucherReport(
   tenantId: string,
   companyGuid: string,
-  types: string[],
+  typeMatch: Record<string, unknown>,
   limit = 25,
   skip = 0,
   period?: { start: Date; end: Date }
@@ -233,7 +239,7 @@ export async function voucherReport(
   const filter: Record<string, unknown> = {
     orgId: oid(tenantId),
     companyGuid,
-    voucherType: { $in: types },
+    ...typeMatch,
   };
   if (period) filter.date = { $gte: period.start, $lte: period.end };
   const [docs, totalRecords, agg] = await Promise.all([

@@ -81,6 +81,30 @@ export function isPurchaseVoucherType(voucherType: string): boolean {
   return isAccountingVoucherType(t) && /purchas/i.test(t);
 }
 
+/**
+ * MongoDB match fragments mirroring the predicates above, for queries that select
+ * sales / purchase vouchers by TYPE. Match on the word (so user-named types like
+ * "SALE GST" / "GST SALE" / "Purchase GST" are all caught) and exclude the
+ * non-posting order/memo types (so "Sales Order" is never counted as a sale).
+ */
+export function salesVoucherMatch(): Record<string, unknown> {
+  return {
+    $and: [
+      { voucherType: { $regex: "(^|[^a-z])sales?([^a-z]|$)", $options: "i" } },
+      { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } },
+    ],
+  };
+}
+
+export function purchaseVoucherMatch(): Record<string, unknown> {
+  return {
+    $and: [
+      { voucherType: { $regex: "purchas", $options: "i" } },
+      { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } },
+    ],
+  };
+}
+
 /** Match clause restricting an aggregation to real, ledger-posting vouchers. */
 function accountingVouchersOnly(): Record<string, unknown> {
   return { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } };

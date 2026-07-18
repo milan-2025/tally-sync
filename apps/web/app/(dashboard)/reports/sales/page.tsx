@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getSessionTenant } from "@/lib/tenant";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { voucherReport } from "@/lib/repo/statements";
+import { salesVoucherMatch } from "@/lib/repo/postings";
 import { parseDateRange, describeRange } from "@/lib/date-range";
 import { resolveReportScope } from "@/lib/repo/report-scope";
 import { ReportShell } from "@/components/reports/report-shell";
@@ -51,7 +52,7 @@ export default async function SalesReportPage({
       ? await voucherReport(
           tenant.orgId,
           active.companyGuid,
-          ["Sales"],
+          salesVoucherMatch(),
           limit,
           skip,
           scope.period
