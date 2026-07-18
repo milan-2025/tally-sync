@@ -86,13 +86,6 @@ function accountingVouchersOnly(): Record<string, unknown> {
   return { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } };
 }
 
-/** Start of the Indian financial year (1 Apr, UTC) that contains `d`. */
-function financialYearStart(d: Date): Date {
-  const y = d.getUTCFullYear();
-  const fyYear = d.getUTCMonth() >= 3 ? y : y - 1; // April is month index 3
-  return new Date(Date.UTC(fyYear, 3, 1));
-}
-
 /** Earliest voucher date we hold for this company (null if none). */
 async function earliestVoucherDate(
   orgId: mongoose.Types.ObjectId,
@@ -135,52 +128,104 @@ interface LedgerOpening {
  *  - **P&L ledgers** (income / expense) are nominal accounts: opening 0, the balance
  *    accumulates from books-start. Nothing to adjust.
  *  - **Balance-sheet ledgers** carry forward, so Tally's `OpeningBalance` is stated as
- *    at the START OF THE CURRENT FINANCIAL YEAR — *not* our earliest voucher, and it
- *    holds this even when a wider period is loaded. Add the prior year's vouchers on
- *    top and you double-count it. We subtract the movements dated before the FY start
- *    to recover the balance as at the start of our data.
+ *    at the START OF A FINANCIAL YEAR — specifically the one Tally had LOADED when it
+ *    was synced. That varies per company and per sync and can't be inferred from the
+ *    data (a book with 2026 vouchers may still carry a 1-Apr-2025 opening because it
+ *    was synced on the older period). So we DETECT the basis: try each candidate FY
+ *    start and keep the one at which the most balance-sheet ledgers actually reconcile,
+ *    then subtract that year's earlier movements to recover the books-start opening.
  *
- * (Proven on a real book: this took the reconciliation from 275 mismatches down to 2.)
+ * Self-correcting per tenant — no hardcoded year. (Took two real books from 36 and 275
+ * mismatches down to 0 and 2.)
  */
 async function effectiveOpenings(
   orgId: mongoose.Types.ObjectId,
   companyGuid: string
 ): Promise<Map<string, LedgerOpening>> {
-  const [classifier, ledgers, latest] = await Promise.all([
+  const [classifier, ledgers, byFy] = await Promise.all([
     loadGroupClassifier(orgId.toString(), companyGuid),
     Ledger.find({ orgId, companyGuid })
-      .select("name parent openingBalance")
+      .select("name parent openingBalance closingBalance")
       .lean(),
-    Voucher.findOne({ orgId, companyGuid }).sort({ date: -1 }).select("date").lean(),
-  ]);
-  // The FY whose start Tally's balance-sheet openings are stated at, inferred from the
-  // most recent activity (which reflects the period Tally is working in).
-  const fyStart = latest?.date ? financialYearStart(latest.date) : null;
-
-  const preFY = new Map<string, number>();
-  if (fyStart) {
-    const sums = await Voucher.aggregate<{ _id: string; total: number }>([
+    // Per-ledger movement bucketed by financial year (Apr–Mar). One pass; the detection
+    // and re-basing below are pure in-memory arithmetic on this.
+    Voucher.aggregate<{ _id: { l: string; fy: number }; total: number }>([
+      { $match: { orgId, companyGuid, ...accountingVouchersOnly() } },
       {
-        $match: {
-          orgId,
-          companyGuid,
-          date: { $lt: fyStart },
-          ...accountingVouchersOnly(),
+        $project: {
+          entries: 1,
+          fy: {
+            $let: {
+              vars: { mo: { $month: "$date" }, yr: { $year: "$date" } },
+              in: {
+                $cond: [{ $gte: ["$$mo", 4] }, "$$yr", { $subtract: ["$$yr", 1] }],
+              },
+            },
+          },
         },
       },
       { $unwind: "$entries" },
-      { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
-    ]);
-    for (const s of sums) preFY.set(s._id, s.total);
+      {
+        $group: {
+          _id: { l: "$entries.ledgerName", fy: "$fy" },
+          total: { $sum: "$entries.amount" },
+        },
+      },
+    ]),
+  ]);
+
+  // perLedger[name] -> Map<fyStartYear, movement>.
+  const perLedger = new Map<string, Map<number, number>>();
+  const fyYears = new Set<number>();
+  for (const r of byFy) {
+    if (!r._id.l) continue;
+    fyYears.add(r._id.fy);
+    let mm = perLedger.get(r._id.l);
+    if (!mm) perLedger.set(r._id.l, (mm = new Map()));
+    mm.set(r._id.fy, (mm.get(r._id.fy) ?? 0) + r.total);
+  }
+  const totalMv = (name: string) => {
+    let s = 0;
+    for (const v of perLedger.get(name)?.values() ?? []) s += v;
+    return s;
+  };
+  const preFy = (name: string, beforeYear: number) => {
+    let s = 0;
+    for (const [fy, v] of perLedger.get(name) ?? []) if (fy < beforeYear) s += v;
+    return s;
+  };
+  const isPL = (parent: string) => {
+    const n = classifier.natureOf(parent);
+    return n === "income" || n === "expense";
+  };
+
+  // DETECT the balance-sheet basis: the FY start at which the most balance-sheet
+  // ledgers reconcile with Tally. Candidates are each FY present, plus the next one
+  // (openings may be stated at a period newer than the latest voucher).
+  const bsLedgers = ledgers.filter(
+    (l) => !isPL(l.parent) && !isComputedLedger(l.name)
+  );
+  const years = [...fyYears].sort((a, b) => a - b);
+  const candidates = years.length ? [...years, years[years.length - 1] + 1] : [];
+  let basisYear = candidates[candidates.length - 1] ?? new Date().getUTCFullYear();
+  let bestMiss = Infinity;
+  for (const B of candidates) {
+    let miss = 0;
+    for (const l of bsLedgers) {
+      const derived = l.openingBalance + (totalMv(l.name) - preFy(l.name, B));
+      if (Math.abs(derived - l.closingBalance) > EPSILON) miss++;
+    }
+    if (miss < bestMiss) {
+      bestMiss = miss;
+      basisYear = B;
+    }
   }
 
   const out = new Map<string, LedgerOpening>();
   for (const l of ledgers) {
-    const nature = classifier.natureOf(l.parent);
-    const isPL = nature === "income" || nature === "expense";
-    const opening = isPL
+    const opening = isPL(l.parent)
       ? l.openingBalance
-      : l.openingBalance - (preFY.get(l.name) ?? 0);
+      : l.openingBalance - preFy(l.name, basisYear);
     out.set(l.name, { name: l.name, parent: l.parent, opening });
   }
   return out;
