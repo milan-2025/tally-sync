@@ -103,13 +103,25 @@ export async function salesOrderReport(
   // book regardless, because billing often happens after the filtered window.
   if (period) orderFilter.date = { $gte: period.start, $lte: period.end };
 
+  // Bills = posting sales voucher types ("Sales", "SALE GST", …). salesVoucherMatch
+  // already drops the stock non-posting names, but its exclusion list is exact-match —
+  // a CUSTOM-named order type like "Sales Order GST" contains the word "Sales" and
+  // would slip through, letting an order match itself as its own bill. Anything with
+  // "order" in the type is a commitment, never a bill, so exclude the word outright.
+  const billFilter: Record<string, unknown> = {
+    orgId,
+    companyGuid,
+    ...salesVoucherMatch(),
+    $nor: [{ voucherType: { $regex: "order", $options: "i" } }],
+  };
+
   const [orderDocs, billDocs] = await Promise.all([
     Voucher.find(orderFilter)
       .select("tallyGuid date voucherNumber partyName amount")
       .sort({ date: -1 })
       .limit(2000)
       .lean(),
-    Voucher.find({ orgId, companyGuid, ...salesVoucherMatch() })
+    Voucher.find(billFilter)
       .select("date voucherNumber partyName amount orderRefs")
       .sort({ date: 1 })
       .lean<BillDoc[]>(),
