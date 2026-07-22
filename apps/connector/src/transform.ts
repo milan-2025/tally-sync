@@ -385,6 +385,10 @@ export function transformVouchers(raw: unknown[]): VoucherDTO[] {
         entries: extractVoucherEntries(v),
         taxBreakups: extractTaxBreakups(v),
         tdsBreakups: extractTdsBreakups(v),
+        // Tally excludes Optional/cancelled vouchers from all balances; carry the
+        // flags so the server can too. (Absent field → false, so old XML is safe.)
+        isOptional: fieldBool(v, "ISOPTIONAL"),
+        isCancelled: fieldBool(v, "ISCANCELLED"),
       };
     })
     .filter((v) => v.tallyGuid);

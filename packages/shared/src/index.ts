@@ -79,6 +79,14 @@ export interface VoucherDTO {
   alterId: number;
   /** Ledger lines that make up the voucher (Dr positive, Cr negative). */
   entries: VoucherEntry[];
+  /**
+   * Tally "Optional" vouchers are provisional: they stay in the book and export like
+   * any other voucher, but Tally excludes them from EVERY ledger balance. We must do
+   * the same or derived balances run ahead of Tally by exactly these vouchers.
+   */
+  isOptional?: boolean;
+  /** Cancelled vouchers likewise remain in the book but post nothing. */
+  isCancelled?: boolean;
   /** Tax breakups for GST returns. */
   taxBreakups?: TaxBreakup[];
   /** TDS deductions applied in this voucher. */

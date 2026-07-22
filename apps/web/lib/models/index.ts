@@ -276,6 +276,14 @@ export interface VoucherDoc {
   entries: VoucherEntryDoc[];
   taxBreakups?: TaxBreakupDoc[];
   tdsBreakups?: TdsBreakupDoc[];
+  /**
+   * Tally "Optional" vouchers are provisional: they live in the book and export like
+   * real vouchers, but Tally excludes them from every ledger balance — so every
+   * derived figure must too (see `accountingVouchersOnly`). Cancelled likewise.
+   * (Observed: one Optional GST invoice put 3 ledgers out by exactly its amount.)
+   */
+  isOptional?: boolean;
+  isCancelled?: boolean;
   updatedAt: Date;
 }
 
@@ -319,6 +327,8 @@ const VoucherSchema = new Schema<VoucherDoc>({
     type: [{ sectionCode: String, deducteePan: String, taxableValue: Number, tdsAmount: Number, rate: Number, ledgerName: String, _id: false }],
     default: [],
   },
+  isOptional: { type: Boolean, default: false },
+  isCancelled: { type: Boolean, default: false },
   updatedAt: { type: Date, default: Date.now },
 });
 VoucherSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });

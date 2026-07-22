@@ -4,6 +4,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { Ledger, Voucher } from "@/lib/models";
 import { BankStatementRow } from "@/lib/models/bank-statement";
 import { alterVoucherCommand } from "@/lib/repo/commands";
+import { postingVoucherFlags } from "@/lib/repo/postings";
 
 /**
  * Tenant-scoped data access for the Banking module (statement import + bank
@@ -107,6 +108,9 @@ export async function getReconcileView(
     orgId,
     companyGuid,
     "entries.ledgerName": ledgerName,
+    // Optional/cancelled vouchers never hit the bank — offering them for
+    // reconciliation would only create false matches.
+    ...postingVoucherFlags(),
   })
     .sort({ date: 1 })
     .lean();

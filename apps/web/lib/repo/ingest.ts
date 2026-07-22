@@ -167,6 +167,10 @@ export async function upsertVouchers(
       amount: r.amount,
       narration: r.narration,
       alterId: r.alterId,
+      // Optional/cancelled vouchers exist in the book but post nothing in Tally;
+      // derived balances filter on these flags. Old connectors omit them → false.
+      isOptional: r.isOptional ?? false,
+      isCancelled: r.isCancelled ?? false,
       updatedAt: now,
     };
 

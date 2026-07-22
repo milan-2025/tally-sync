@@ -93,6 +93,7 @@ export function salesVoucherMatch(): Record<string, unknown> {
       { voucherType: { $regex: "(^|[^a-z])sales?([^a-z]|$)", $options: "i" } },
       { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } },
     ],
+    ...postingVoucherFlags(),
   };
 }
 
@@ -102,12 +103,27 @@ export function purchaseVoucherMatch(): Record<string, unknown> {
       { voucherType: { $regex: "purchas", $options: "i" } },
       { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } },
     ],
+    ...postingVoucherFlags(),
   };
+}
+
+/**
+ * Tally "Optional" vouchers are provisional and cancelled vouchers are void: both
+ * remain in the book (and sync to us) but post to NO ledger. Tally excludes them from
+ * every balance, so any derived figure that counts them runs ahead of Tally by exactly
+ * their amounts (observed: one Optional GST invoice → 3 mismatched ledgers, blocking
+ * the reconciliation gate). `$ne: true` keeps pre-flag documents (field absent) in.
+ */
+export function postingVoucherFlags(): Record<string, unknown> {
+  return { isOptional: { $ne: true }, isCancelled: { $ne: true } };
 }
 
 /** Match clause restricting an aggregation to real, ledger-posting vouchers. */
 function accountingVouchersOnly(): Record<string, unknown> {
-  return { voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES } };
+  return {
+    voucherType: { $not: NON_ACCOUNTING_VOUCHER_TYPES },
+    ...postingVoucherFlags(),
+  };
 }
 
 /** Earliest voucher date we hold for this company (null if none). */

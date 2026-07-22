@@ -438,7 +438,7 @@ function voucherCollectionRequest(
       <TDL><TDLMESSAGE>
         <COLLECTION NAME="TallySyncVouchers" ISMODIFY="No">
           <TYPE>Voucher</TYPE>
-          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, AllLedgerEntries, AllInventoryEntries</FETCH>
+          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, IsOptional, IsCancelled, AllLedgerEntries, AllInventoryEntries</FETCH>
           ${filtersTag}
         </COLLECTION>${filterFormula}
       </TDLMESSAGE></TDL>
@@ -509,7 +509,7 @@ function voucherRangeRequest(
       <TDL><TDLMESSAGE>
         <COLLECTION NAME="TallySyncVchRange" ISMODIFY="No">
           <TYPE>Voucher</TYPE>
-          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, AllLedgerEntries, AllInventoryEntries</FETCH>
+          <FETCH>Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, Guid, AlterID, Narration, IsOptional, IsCancelled, AllLedgerEntries, AllInventoryEntries</FETCH>
           <FILTERS>RangeFilter</FILTERS>
         </COLLECTION>
         <SYSTEM TYPE="Formulae" NAME="RangeFilter">$AlterId &gt; ${loAlterId} AND $AlterId &lt;= ${hiAlterId}</SYSTEM>

@@ -2,7 +2,11 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Ledger, Voucher, TallyGroup } from "@/lib/models";
 import { loadGroupClassifier } from "@/lib/repo/groups";
-import { computeBalanceMap, computeMovementMap } from "@/lib/repo/postings";
+import {
+  computeBalanceMap,
+  computeMovementMap,
+  postingVoucherFlags,
+} from "@/lib/repo/postings";
 
 /**
  * Financial statements + reports, computed from synced ledgers/vouchers and the
@@ -350,6 +354,7 @@ async function ledgerSetBook(
           companyGuid,
           date: { $lt: period.start },
           "entries.ledgerName": { $in: names },
+          ...postingVoucherFlags(),
         },
       },
       { $unwind: "$entries" },
@@ -363,6 +368,9 @@ async function ledgerSetBook(
     orgId,
     companyGuid,
     "entries.ledgerName": { $in: names },
+    // Optional/cancelled vouchers post nothing in Tally — including them would make
+    // the running balance disagree with the (reconciled) closing balance.
+    ...postingVoucherFlags(),
   };
   if (period) filter.date = { $gte: period.start, $lte: period.end };
 
@@ -508,6 +516,8 @@ export async function gstReport(
     orgId,
     companyGuid,
     "entries.ledgerName": { $in: Array.from(taxLedgerNames) },
+    // Optional/cancelled vouchers carry tax lines but post nothing in Tally.
+    ...postingVoucherFlags(),
   };
   if (period) voucherFilter.date = { $gte: period.start, $lte: period.end };
 
@@ -583,7 +593,12 @@ export async function dailyReport(
   const [classifier, ledgers, dayVouchers] = await Promise.all([
     loadGroupClassifier(tenantId, companyGuid),
     Ledger.find({ orgId, companyGuid }).select("name parent closingBalance").lean(),
-    Voucher.find({ orgId, companyGuid, date: { $gte: start, $lt: end } })
+    Voucher.find({
+      orgId,
+      companyGuid,
+      date: { $gte: start, $lt: end },
+      ...postingVoucherFlags(),
+    })
       .select("voucherType amount entries")
       .lean(),
   ]);
@@ -673,7 +688,9 @@ export async function gstr1Report(
     companyGuid,
     voucherType: { $in: ["Sales", "Credit Note", "Debit Note"] },
     date: { $gte: start, $lte: end },
-    "taxBreakups.0": { $exists: true }
+    "taxBreakups.0": { $exists: true },
+    // Optional/cancelled vouchers must never reach a statutory return.
+    ...postingVoucherFlags(),
   })
     .select("voucherType date voucherNumber partyName amount taxBreakups")
     .lean();
@@ -774,7 +791,8 @@ export async function gstr3bReport(
     orgId,
     companyGuid,
     voucherType: "Sales",
-    date: { $gte: start, $lte: end }
+    date: { $gte: start, $lte: end },
+    ...postingVoucherFlags(),
   })
     .select("taxBreakups")
     .lean();
@@ -794,7 +812,8 @@ export async function gstr3bReport(
     orgId,
     companyGuid,
     voucherType: "Purchase",
-    date: { $gte: start, $lte: end }
+    date: { $gte: start, $lte: end },
+    ...postingVoucherFlags(),
   })
     .select("taxBreakups")
     .lean();
@@ -841,7 +860,8 @@ export async function tdsReport(
     orgId,
     companyGuid,
     date: { $gte: start, $lte: end },
-    "tdsBreakups.0": { $exists: true }
+    "tdsBreakups.0": { $exists: true },
+    ...postingVoucherFlags(),
   })
     .select("partyName tdsBreakups")
     .lean();

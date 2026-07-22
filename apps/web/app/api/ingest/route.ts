@@ -42,6 +42,9 @@ const voucherSchema = z.object({
   entries: z
     .array(z.object({ ledgerName: z.string(), amount: z.number() }))
     .default([]),
+  /** Tally excludes Optional/cancelled vouchers from balances — so do we. */
+  isOptional: z.boolean().optional(),
+  isCancelled: z.boolean().optional(),
 });
 
 // `tenantId` is accepted for convenience but IGNORED — the org is derived from

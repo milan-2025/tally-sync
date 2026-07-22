@@ -260,7 +260,7 @@ export async function getOverview(
         .select("tallyGuid name parent closingBalance updatedAt")
         .lean(),
       Voucher.find({ orgId, companyGuid, date: { $gte: start, $lte: end } })
-        .select("voucherType amount entries")
+        .select("voucherType amount entries isOptional isCancelled")
         .lean(),
       Ledger.countDocuments({ orgId, companyGuid }),
       Voucher.countDocuments({ orgId, companyGuid }),
@@ -338,6 +338,8 @@ export async function getOverview(
   for (const v of periodVouchers) {
     // Orders/memos carry ledger lines but never post — they're not activity.
     if (!isAccountingVoucherType(v.voucherType)) continue;
+    // Optional/cancelled vouchers exist in the book but post nothing in Tally.
+    if (v.isOptional || v.isCancelled) continue;
     // Voucher types are user-named in Tally ("SALE GST", "Purchase GST", …), so match
     // on the word rather than an exact "Sales"/"Purchase" string.
     if (isSalesVoucherType(v.voucherType)) periodSales += v.amount;
