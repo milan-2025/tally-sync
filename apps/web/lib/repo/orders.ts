@@ -35,7 +35,22 @@ function fullTolerance(orderAmount: number): number {
   return Math.max(1, orderAmount * 0.005);
 }
 
-const normRef = (s: string) => s.trim().toLowerCase();
+const normRef = (s: string) =>
+  s
+    // Tally's empty-reference placeholder arrives as "&#4; Not Applicable" —
+    // strip entity/control junk so it normalizes to a recognizable string.
+    .replace(/&#\d+;/g, " ")
+    .replace(/[\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+/** "No reference" placeholders must never count as an order link. */
+const isJunkRef = (s: string) => !s || /^not\s*applicable$/.test(s);
+
+/** A bill's usable order references (normalized, junk dropped). */
+const usableRefs = (bill: { orderRefs?: string[] }): string[] =>
+  (bill.orderRefs ?? []).map(normRef).filter((r) => !isJunkRef(r));
 
 export interface LinkedBill {
   voucherNumber: string;
@@ -162,7 +177,7 @@ export async function salesOrderReport(
 
   // --- Pass 1: hard links via order references ---
   for (const bill of billDocs) {
-    const refs = (bill.orderRefs ?? []).map(normRef).filter(Boolean);
+    const refs = usableRefs(bill);
     if (refs.length === 0) continue;
 
     // Orders this bill references; prefer same-party matches when numbers repeat.
@@ -198,11 +213,14 @@ export async function salesOrderReport(
   }
 
   // --- Pass 2: heuristic for orders the reference pass didn't cover ---
-  // Bills without refs (and not used above), grouped by party.
+  // Bills without USABLE refs (and not used above), grouped by party. Junk-only
+  // refs (Tally's "&#4; Not Applicable" empty-reference placeholder) count as no
+  // refs — treating them as real ones once excluded every bill in a whole book
+  // from this pass and flagged every order "Not billed".
   const spareByParty = new Map<string, BillDoc[]>();
   for (const bill of billDocs) {
     if (usedBills.has(bill)) continue;
-    if ((bill.orderRefs ?? []).length > 0) continue; // has refs; they just didn't match us
+    if (usableRefs(bill).length > 0) continue; // real refs that just didn't match us
     const key = normRef(bill.partyName);
     const arr = spareByParty.get(key);
     if (arr) arr.push(bill);

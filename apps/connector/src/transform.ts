@@ -370,13 +370,21 @@ function extractTdsBreakups(v: unknown): TdsBreakup[] {
  * they don't use formal tracking). Used to link bills back to their orders.
  */
 function extractOrderRefs(v: unknown): string[] {
+  // Tally renders an EMPTY reference as a control char + "Not Applicable"
+  // (arrives as "&#4; Not Applicable") — that's "no reference", not a reference.
+  const clean = (s: string) =>
+    s.replace(/&#\d+;/g, " ").replace(/[\u0000-\u001f]/g, " ").trim();
+  const isJunk = (s: string) => !s || /^not\s*applicable$/i.test(s);
+
   const refs = new Set<string>();
+  const add = (raw: string) => {
+    const r = clean(raw);
+    if (!isJunk(r)) refs.add(r);
+  };
   for (const ba of findElements(v, "BATCHALLOCATIONS.LIST")) {
-    const no = fieldText(ba, "ORDERNO");
-    if (no) refs.add(no);
+    add(fieldText(ba, "ORDERNO"));
   }
-  const topRef = fieldText(v, "REFERENCE", "BASICORDERREF");
-  if (topRef) refs.add(topRef);
+  add(fieldText(v, "REFERENCE", "BASICORDERREF"));
   return [...refs];
 }
 
