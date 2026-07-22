@@ -87,6 +87,12 @@ export interface VoucherDTO {
   isOptional?: boolean;
   /** Cancelled vouchers likewise remain in the book but post nothing. */
   isCancelled?: boolean;
+  /**
+   * Order numbers this voucher was booked AGAINST (Tally order tracking: the
+   * "Order No(s)" chosen while billing, from BATCHALLOCATIONS, plus the voucher's
+   * Reference field). Links a bill back to its Sales/Purchase Order.
+   */
+  orderRefs?: string[];
   /** Tax breakups for GST returns. */
   taxBreakups?: TaxBreakup[];
   /** TDS deductions applied in this voucher. */

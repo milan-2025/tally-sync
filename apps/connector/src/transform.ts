@@ -362,6 +362,24 @@ function extractTdsBreakups(v: unknown): TdsBreakup[] {
   return out;
 }
 
+/**
+ * Order numbers this voucher was booked AGAINST — Tally's order tracking. When a
+ * bill is made against a Sales/Purchase Order, each inventory line carries the
+ * chosen order number in BATCHALLOCATIONS.LIST → ORDERNO. The voucher-level
+ * Reference field is included too (accountants often type the order no. there when
+ * they don't use formal tracking). Used to link bills back to their orders.
+ */
+function extractOrderRefs(v: unknown): string[] {
+  const refs = new Set<string>();
+  for (const ba of findElements(v, "BATCHALLOCATIONS.LIST")) {
+    const no = fieldText(ba, "ORDERNO");
+    if (no) refs.add(no);
+  }
+  const topRef = fieldText(v, "REFERENCE", "BASICORDERREF");
+  if (topRef) refs.add(topRef);
+  return [...refs];
+}
+
 export function transformVouchers(raw: unknown[]): VoucherDTO[] {
   return asArray(raw)
     .map((v) => {
@@ -389,6 +407,7 @@ export function transformVouchers(raw: unknown[]): VoucherDTO[] {
         // flags so the server can too. (Absent field → false, so old XML is safe.)
         isOptional: fieldBool(v, "ISOPTIONAL"),
         isCancelled: fieldBool(v, "ISCANCELLED"),
+        orderRefs: extractOrderRefs(v),
       };
     })
     .filter((v) => v.tallyGuid);

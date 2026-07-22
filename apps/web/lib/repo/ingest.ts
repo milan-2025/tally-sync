@@ -185,6 +185,9 @@ export async function upsertVouchers(
     if (r.entries && r.entries.length > 0) $set.entries = r.entries;
     if (r.taxBreakups && r.taxBreakups.length > 0) $set.taxBreakups = r.taxBreakups;
     if (r.tdsBreakups && r.tdsBreakups.length > 0) $set.tdsBreakups = r.tdsBreakups;
+    // Same never-clobber rule: an out-of-period fetch returns hollow vouchers with
+    // no batch allocations, which must not erase order links we already hold.
+    if (r.orderRefs && r.orderRefs.length > 0) $set.orderRefs = r.orderRefs;
 
     return {
       updateOne: {

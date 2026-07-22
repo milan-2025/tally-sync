@@ -20,6 +20,8 @@ import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 import { StatCard } from "@/components/stat-card";
 import { EmptyState } from "@/components/empty-state";
 import { OutstandingsChart } from "@/components/dashboard/outstandings-chart";
+import { RemindersPanel } from "@/components/dashboard/reminders-panel";
+import { listOpenReminders } from "@/lib/repo/reminders";
 import {
   Card,
   CardHeader,
@@ -52,9 +54,12 @@ export default async function OverviewPage(
   if (!tenant) redirect("/login");
 
   const active = await getActiveCompany(tenant.orgId);
-  const result = active
-    ? await getOverview(tenant.orgId, active.companyGuid, startDate, endDate)
-    : null;
+  const [result, openReminders] = active
+    ? await Promise.all([
+        getOverview(tenant.orgId, active.companyGuid, startDate, endDate),
+        listOpenReminders(tenant.orgId, active.companyGuid),
+      ])
+    : [null, []];
 
   // Fail closed: when a date range is applied but our postings don't reconcile with
   // Tally, getOverview returns `blocked` — show why, never a number we can't prove.
@@ -124,6 +129,8 @@ export default async function OverviewPage(
           </Badge>
         </div>
       </div>
+
+      <RemindersPanel reminders={openReminders} />
 
       {!hasData ? (
         <EmptyState

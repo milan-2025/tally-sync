@@ -284,6 +284,12 @@ export interface VoucherDoc {
    */
   isOptional?: boolean;
   isCancelled?: boolean;
+  /**
+   * Order numbers this voucher was booked AGAINST (Tally order tracking +
+   * Reference field). A bill carrying a Sales Order's voucherNumber here is the
+   * hard link that marks that order as billed.
+   */
+  orderRefs?: string[];
   updatedAt: Date;
 }
 
@@ -329,6 +335,7 @@ const VoucherSchema = new Schema<VoucherDoc>({
   },
   isOptional: { type: Boolean, default: false },
   isCancelled: { type: Boolean, default: false },
+  orderRefs: { type: [String], default: [] },
   updatedAt: { type: Date, default: Date.now },
 });
 VoucherSchema.index({ orgId: 1, companyGuid: 1, tallyGuid: 1 }, { unique: true });

@@ -45,6 +45,8 @@ const voucherSchema = z.object({
   /** Tally excludes Optional/cancelled vouchers from balances — so do we. */
   isOptional: z.boolean().optional(),
   isCancelled: z.boolean().optional(),
+  /** Order numbers this voucher was booked against (order↔bill linking). */
+  orderRefs: z.array(z.string()).optional(),
 });
 
 // `tenantId` is accepted for convenience but IGNORED — the org is derived from
