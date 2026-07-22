@@ -124,6 +124,20 @@ export interface TallyCompanyDoc {
    * have no opening to build on, so we say so rather than guess.
    */
   openingAsOf?: Date | null;
+  /**
+   * The start of the Tally period the ledgers' `closingBalance` snapshots were LAST
+   * captured under (set on every full backfill, from the same basis the connector
+   * reports as `openingAsOf` — but recorded even when the openings themselves are
+   * rejected as a downgrade).
+   *
+   * Why it matters: Tally states a P&L ledger's closing balance as the activity
+   * WITHIN the loaded period, not all-time. If someone narrows Tally's period and
+   * resyncs, the stored closings shrink to that window while our voucher history
+   * stays complete — reconciliation must compare P&L ledgers over
+   * [closingFrom, now], not all-time, or every income/expense ledger "mismatches"
+   * and the correctness gate blocks all date-filtered reports.
+   */
+  closingFrom?: Date | null;
   updatedAt: Date;
 }
 
@@ -134,6 +148,7 @@ const TallyCompanySchema = new Schema<TallyCompanyDoc>({
   companyName: { type: String, required: true },
   isActive: { type: Boolean, default: true },
   openingAsOf: { type: Date, default: null },
+  closingFrom: { type: Date, default: null },
   updatedAt: { type: Date, default: Date.now },
 });
 TallyCompanySchema.index({ orgId: 1, companyGuid: 1 }, { unique: true });

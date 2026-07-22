@@ -40,8 +40,13 @@ export interface IngestResult {
  *    narrow window would redefine every opening and silently double-count the history
  *    we already hold.
  *
- * Closing balances and the rest of the ledger always update — those are "as of now"
- * and don't depend on the loaded period.
+ * Closing balances and the rest of the ledger always update — but closings are NOT
+ * period-independent: Tally states a P&L ledger's closing as the activity WITHIN the
+ * loaded period. So whenever a basis is reported we also record it as the company's
+ * `closingFrom` — even when the openings themselves are rejected — so reconciliation
+ * can compare P&L ledgers over the window the closings actually cover. (Without this,
+ * a resync on a narrowed period made every income/expense ledger "mismatch" and the
+ * gate blocked all date-filtered reports.)
  */
 export async function upsertLedgers(
   tenantId: string,
@@ -94,11 +99,12 @@ export async function upsertLedgers(
   });
 
   const res = await Ledger.bulkWrite(ops, { ordered: false });
-  if (acceptOpenings && incoming) {
-    await TallyCompany.updateOne(
-      { orgId, companyGuid },
-      { $set: { openingAsOf: incoming } }
-    );
+  if (incoming && !Number.isNaN(incoming.getTime())) {
+    // The closings we just wrote were computed by Tally over the period starting at
+    // `incoming` — record that basis regardless of whether the openings were accepted.
+    const $set: Record<string, unknown> = { closingFrom: incoming };
+    if (acceptOpenings) $set.openingAsOf = incoming;
+    await TallyCompany.updateOne({ orgId, companyGuid }, { $set });
   }
   return { upserted: res.upsertedCount, modified: res.modifiedCount };
 }

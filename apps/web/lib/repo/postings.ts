@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
-import { Ledger, Voucher } from "@/lib/models";
+import { Ledger, Voucher, TallyCompany } from "@/lib/models";
 import { loadGroupClassifier } from "@/lib/repo/groups";
 
 /**
@@ -452,6 +452,15 @@ export interface ReconciliationReport {
  *     voucher history is complete AND the Dr/Cr signs are right. A missing backfill
  *     (the classic: the connector was upgraded on an already-paired PC so the
  *     books-beginning reload never ran) shows up here immediately.
+ *
+ *     P&L ledgers get the window treatment: Tally states a nominal ledger's closing
+ *     as the activity WITHIN the loaded period, so when the last sync ran on a
+ *     period starting at `TallyCompany.closingFrom`, we compare
+ *     `opening + Σ(entries dated >= closingFrom)` — NOT all-time. Otherwise a resync
+ *     on a narrowed Tally period (a real support case: books synced back-to-origin,
+ *     then resynced on just the current FY) makes every income/expense ledger
+ *     "mismatch" and falsely blocks the whole date-filter feature. Balance-sheet
+ *     closings carry forward, so they stay all-time.
  *  2. No orphan entries — every `entries.ledgerName` resolves to a real ledger, so no
  *     movement is silently dropped.
  *  3. The book balances — total Dr == total Cr (Σ Dr-positive balances ≈ 0).
@@ -464,22 +473,53 @@ export async function reconcileBalances(
 ): Promise<ReconciliationReport> {
   await connectToDatabase();
   const orgId = oid(tenantId);
-  // Derived = (opening re-based to books-start) + Σ(ALL entries). Closing is all-time,
-  // so the re-based opening is what makes the two comparable — see effectiveOpenings.
-  const [ledgers, openings, sums] = await Promise.all([
+
+  // The period start Tally's closing snapshots were captured under (see the model
+  // doc). Unknown on legacy data → epoch, which makes the windowed sum equal the
+  // all-time sum, i.e. exactly the old behaviour.
+  const company = await TallyCompany.findOne({ orgId, companyGuid })
+    .select("closingFrom")
+    .lean();
+  const closingFrom = company?.closingFrom ?? new Date(0);
+
+  // Derived = (opening re-based to books-start) + Σ(ALL entries). B/S closings are
+  // all-time (they carry forward), so the re-based opening is what makes the two
+  // comparable — see effectiveOpenings. P&L closings only cover the loaded period,
+  // so we also sum each ledger's movement within [closingFrom, now] in the same pass.
+  const [classifier, ledgers, openings, sums] = await Promise.all([
+    loadGroupClassifier(tenantId, companyGuid),
     Ledger.find({ orgId, companyGuid })
       .select("name parent openingBalance closingBalance")
       .lean(),
     effectiveOpenings(orgId, companyGuid),
-    Voucher.aggregate<{ _id: string; total: number }>([
+    Voucher.aggregate<{ _id: string; total: number; window: number }>([
       { $match: { orgId, companyGuid, ...accountingVouchersOnly() } },
       { $unwind: "$entries" },
-      { $group: { _id: "$entries.ledgerName", total: { $sum: "$entries.amount" } } },
+      {
+        $group: {
+          _id: "$entries.ledgerName",
+          total: { $sum: "$entries.amount" },
+          window: {
+            $sum: {
+              $cond: [{ $gte: ["$date", closingFrom] }, "$entries.amount", 0],
+            },
+          },
+        },
+      },
     ]),
   ]);
 
   const movement = new Map<string, number>();
-  for (const s of sums) if (s._id) movement.set(s._id, s.total);
+  const windowMovement = new Map<string, number>();
+  for (const s of sums)
+    if (s._id) {
+      movement.set(s._id, s.total);
+      windowMovement.set(s._id, s.window);
+    }
+  const isPL = (parent: string) => {
+    const n = classifier.natureOf(parent);
+    return n === "income" || n === "expense";
+  };
 
   const known = new Set(ledgers.map((l) => l.name));
   const orphanLedgerNames = [...movement.keys()].filter((n) => !known.has(n)).sort();
@@ -494,10 +534,16 @@ export async function reconcileBalances(
     // and expense ledgers directly, which ARE posted, so nothing is lost.)
     if (isComputedLedger(l.name)) continue;
 
-    const derived =
-      (openings.get(l.name)?.opening ?? l.openingBalance) +
-      (movement.get(l.name) ?? 0);
-    trialBalanceDelta += derived;
+    const base = openings.get(l.name)?.opening ?? l.openingBalance;
+    const allTime = base + (movement.get(l.name) ?? 0);
+    // Trial balance is a property of the FULL book, so it always uses all-time sums
+    // (P&L windowed + B/S all-time would never net to zero by construction).
+    trialBalanceDelta += allTime;
+    // Compare against Tally on the basis Tally itself used: all-time for B/S,
+    // within-the-synced-period for P&L (see the function doc).
+    const derived = isPL(l.parent)
+      ? base + (windowMovement.get(l.name) ?? 0)
+      : allTime;
     const diff = derived - l.closingBalance;
     if (Math.abs(diff) > EPSILON) {
       mismatches.push({
