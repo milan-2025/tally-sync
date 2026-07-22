@@ -237,7 +237,8 @@ export async function voucherReport(
   typeMatch: Record<string, unknown>,
   limit = 25,
   skip = 0,
-  period?: { start: Date; end: Date }
+  period?: { start: Date; end: Date },
+  search?: string
 ) {
   await connectToDatabase();
   const filter: Record<string, unknown> = {
@@ -246,6 +247,11 @@ export async function voucherReport(
     ...typeMatch,
   };
   if (period) filter.date = { $gte: period.start, $lte: period.end };
+  // Free-text search on party or voucher number (case-insensitive, literal).
+  if (search?.trim()) {
+    const rx = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    filter.$or = [{ partyName: rx }, { voucherNumber: rx }];
+  }
   const [docs, totalRecords, agg] = await Promise.all([
     Voucher.find(filter)
       .select("date voucherType voucherNumber partyName amount")

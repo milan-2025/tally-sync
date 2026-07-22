@@ -9,13 +9,14 @@ import { ReportShell } from "@/components/reports/report-shell";
 import { BlockedNotice } from "@/components/reports/blocked-notice";
 import { VoucherReportTable } from "@/components/reports/voucher-report-table";
 import { Pagination } from "@/components/pagination";
+import { SearchInput } from "@/components/search-input";
 
 export const dynamic = "force-dynamic";
 
 export default async function PurchaseReportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; from?: string; to?: string }>;
+  searchParams: Promise<{ page?: string; from?: string; to?: string; q?: string }>;
 }) {
   const tenant = await getSessionTenant();
   if (!tenant) redirect("/login");
@@ -55,7 +56,8 @@ export default async function PurchaseReportPage({
           purchaseVoucherMatch(),
           limit,
           skip,
-          scope.period
+          scope.period,
+          sp.q
         )
       : { rows: [], total: 0, totalAmount: 0 };
 
@@ -65,7 +67,12 @@ export default async function PurchaseReportPage({
       subtitle={subtitle}
     >
       <div className="space-y-4">
-        <VoucherReportTable rows={d.rows} total={d.totalAmount} emptyLabel="No purchases yet." />
+        <SearchInput placeholder="Search party or bill no…" />
+        <VoucherReportTable
+          rows={d.rows}
+          total={d.totalAmount}
+          emptyLabel={sp.q ? "No purchases match your search." : "No purchases yet."}
+        />
         <Pagination total={d.total} pageSize={limit} />
       </div>
     </ReportShell>

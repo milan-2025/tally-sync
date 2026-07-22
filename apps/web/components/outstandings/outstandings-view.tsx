@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import type { OutstandingView } from "@tally-sync/shared";
-import { ArrowDownLeft, ArrowUpRight, Wallet } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Search, Wallet } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/empty-state";
 import { formatCurrency, cn } from "@/lib/utils";
 
@@ -75,23 +77,42 @@ export function OutstandingsView({
   receivables: OutstandingView[];
   payables: OutstandingView[];
 }) {
+  const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase();
+  const match = (r: OutstandingView) =>
+    !needle ||
+    r.name.toLowerCase().includes(needle) ||
+    r.parent.toLowerCase().includes(needle);
+
   return (
     <Tabs defaultValue="receivable">
-      <TabsList className="w-full sm:w-auto">
-        <TabsTrigger value="receivable">
-          <ArrowDownLeft className="size-4" />
-          Receivables
-        </TabsTrigger>
-        <TabsTrigger value="payable">
-          <ArrowUpRight className="size-4" />
-          Payables
-        </TabsTrigger>
-      </TabsList>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <TabsList className="w-full sm:w-auto">
+          <TabsTrigger value="receivable">
+            <ArrowDownLeft className="size-4" />
+            Receivables
+          </TabsTrigger>
+          <TabsTrigger value="payable">
+            <ArrowUpRight className="size-4" />
+            Payables
+          </TabsTrigger>
+        </TabsList>
+        <div className="relative w-full sm:max-w-xs no-print">
+          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search party…"
+            className="pl-9"
+            aria-label="Search parties"
+          />
+        </div>
+      </div>
       <TabsContent value="receivable" className="mt-4">
-        <List rows={receivables} tone="receivable" />
+        <List rows={receivables.filter(match)} tone="receivable" />
       </TabsContent>
       <TabsContent value="payable" className="mt-4">
-        <List rows={payables} tone="payable" />
+        <List rows={payables.filter(match)} tone="payable" />
       </TabsContent>
     </Tabs>
   );

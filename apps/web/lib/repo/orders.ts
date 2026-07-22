@@ -180,15 +180,16 @@ export async function salesOrderReport(
     const refs = usableRefs(bill);
     if (refs.length === 0) continue;
 
-    // Orders this bill references; prefer same-party matches when numbers repeat.
+    // Orders this bill references — SAME PARTY only. A genuine order reference
+    // always belongs to the bill's own party; without this, an unrelated Reference
+    // (customer PO no., e-way bill…) that happens to equal another party's order
+    // number would create a false link.
     const matched: Working[] = [];
     for (const r of refs) {
-      const candidates = byNumber.get(r) ?? [];
-      if (candidates.length === 0) continue;
-      const sameParty = candidates.filter(
+      const candidates = (byNumber.get(r) ?? []).filter(
         (w) => w.normParty === normRef(bill.partyName)
       );
-      matched.push(...(sameParty.length > 0 ? sameParty : candidates));
+      matched.push(...candidates);
     }
     if (matched.length === 0) continue;
     usedBills.add(bill);

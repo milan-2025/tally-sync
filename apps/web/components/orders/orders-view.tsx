@@ -1,11 +1,20 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, BellRing, Check, ChevronDown, ChevronRight, X } from "lucide-react";
+import {
+  Bell,
+  BellRing,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  X,
+} from "lucide-react";
 import type { SalesOrderView, PartyOrderSummary } from "@/lib/repo/orders";
 import type { ReminderView } from "@/lib/repo/reminders";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,9 +32,14 @@ import {
  * Sales-order billing tracker. Every order carries a "Bill created" /
  * "Bill not created" flag, parties roll those up, and both levels can carry a
  * follow-up reminder. Reminders are OUR data only — nothing here writes to Tally.
+ *
+ * Responsive: a full table on md+ screens, stacked cards on phones. Search and
+ * pagination are client-side (the full order list is already loaded).
  */
 
 type StatusFilter = "all" | "unbilled" | "partial" | "billed";
+
+const PAGE_SIZE = 25;
 
 const STATUS_BADGE: Record<
   SalesOrderView["status"],
@@ -150,6 +164,28 @@ function ReminderControl({
   );
 }
 
+/** Linked-bill lines shown under an expanded order (both layouts). */
+function BillLines({ bills }: { bills: SalesOrderView["bills"] }) {
+  return (
+    <div className="text-xs text-muted-foreground space-y-1">
+      {bills.map((b, i) => (
+        <div key={i} className="flex flex-wrap gap-x-3">
+          <span className="font-medium text-foreground">
+            Bill {b.voucherNumber || "—"}
+          </span>
+          <span>{formatDate(b.date)}</span>
+          <span className="tabular-nums">{formatCurrency(b.amount)}</span>
+          <span>
+            {b.matchedBy === "reference"
+              ? "linked in Tally"
+              : "matched by party + amount"}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function OrdersView({
   companyGuid,
   orders,
@@ -162,69 +198,114 @@ export function OrdersView({
   /** Open reminders keyed "kind:targetId". */
   reminders: Record<string, ReminderView>;
 }) {
-  const [filter, setFilter] = useState<StatusFilter>("all");
+  const [filter, setFilterRaw] = useState<StatusFilter>("all");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [showParties, setShowParties] = useState(true);
 
+  // Any filter change restarts from page 1.
+  const setFilter = (f: StatusFilter) => {
+    setFilterRaw(f);
+    setPage(1);
+  };
+  const setSearch = (v: string) => {
+    setQ(v);
+    setPage(1);
+  };
+
+  const needle = q.trim().toLowerCase();
+  const matchesSearch = (o: SalesOrderView) =>
+    !needle ||
+    o.partyName.toLowerCase().includes(needle) ||
+    o.voucherNumber.toLowerCase().includes(needle);
+
+  const searched = useMemo(
+    () => orders.filter(matchesSearch),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orders, needle]
+  );
   const shown =
-    filter === "all" ? orders : orders.filter((o) => o.status === filter);
-  const flagged = parties.filter((p) => !p.allBilled);
+    filter === "all" ? searched : searched.filter((o) => o.status === filter);
+
+  const totalPages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageRows = shown.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const flagged = parties.filter(
+    (p) => !p.allBilled && (!needle || p.partyName.toLowerCase().includes(needle))
+  );
 
   const counts = {
-    all: orders.length,
-    unbilled: orders.filter((o) => o.status === "unbilled").length,
-    partial: orders.filter((o) => o.status === "partial").length,
-    billed: orders.filter((o) => o.status === "billed").length,
+    all: searched.length,
+    unbilled: searched.filter((o) => o.status === "unbilled").length,
+    partial: searched.filter((o) => o.status === "partial").length,
+    billed: searched.filter((o) => o.status === "billed").length,
   };
 
   return (
     <div className="space-y-6">
+      {/* Search */}
+      <div className="relative w-full sm:max-w-xs no-print">
+        <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={q}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search party or order no…"
+          className="pl-9"
+          aria-label="Search sales orders"
+        />
+      </div>
+
       {/* Parties still awaiting bills */}
       {flagged.length > 0 && (
         <Card className="p-0 overflow-hidden">
-          <div className="px-4 py-3 border-b">
+          <button
+            className="flex w-full items-center justify-between px-4 py-3 border-b text-left"
+            onClick={() => setShowParties((s) => !s)}
+          >
             <h2 className="text-sm font-semibold">
               Parties with bills pending ({flagged.length})
             </h2>
-          </div>
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Party</TableHead>
-                  <TableHead className="text-right">Orders pending</TableHead>
-                  <TableHead className="text-right">Amount pending</TableHead>
-                  <TableHead>Reminder</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {flagged.map((p) => (
-                  <TableRow key={p.partyName}>
-                    <TableCell className="font-medium">
-                      {p.partyName}
-                      <Badge variant="destructive" className="ml-2">
-                        Bill not created
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {p.unbilledCount} of {p.orderCount}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {formatCurrency(p.pendingAmount)}
-                    </TableCell>
-                    <TableCell>
-                      <ReminderControl
-                        companyGuid={companyGuid}
-                        kind="party"
-                        targetId={p.partyName}
-                        targetLabel={p.partyName}
-                        reminder={reminders[`party:${p.partyName}`]}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+            <ChevronDown
+              className={cn(
+                "size-4 text-muted-foreground transition-transform",
+                !showParties && "-rotate-90"
+              )}
+            />
+          </button>
+          {showParties && (
+            <ul className="divide-y">
+              {flagged.map((p) => (
+                <li
+                  key={p.partyName}
+                  className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{p.partyName}</span>
+                      <Badge variant="destructive">Bill not created</Badge>
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {p.unbilledCount} of {p.orderCount} orders pending ·{" "}
+                      <span className="tabular-nums">
+                        {formatCurrency(p.pendingAmount)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="shrink-0">
+                    <ReminderControl
+                      companyGuid={companyGuid}
+                      kind="party"
+                      targetId={p.partyName}
+                      targetLabel={p.partyName}
+                      reminder={reminders[`party:${p.partyName}`]}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       )}
 
@@ -249,8 +330,67 @@ export function OrdersView({
         ))}
       </div>
 
-      {/* Orders */}
-      <Card className="p-0 overflow-hidden">
+      {/* ---- Phone layout: stacked cards ---- */}
+      <div className="space-y-3 md:hidden">
+        {pageRows.length === 0 ? (
+          <Card className="py-8 text-center text-sm text-muted-foreground">
+            {orders.length === 0
+              ? "No sales orders synced yet."
+              : "No orders match."}
+          </Card>
+        ) : (
+          pageRows.map((o) => {
+            const badge = STATUS_BADGE[o.status];
+            const isOpen = expanded === o.tallyGuid;
+            return (
+              <Card key={o.tallyGuid} className="gap-2 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{o.partyName || "—"}</div>
+                    <div className="text-xs text-muted-foreground">
+                      #{o.voucherNumber || "—"} · {formatDate(o.date)}
+                    </div>
+                  </div>
+                  <Badge variant={badge.variant}>{badge.label}</Badge>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="tabular-nums font-medium">
+                    {formatCurrency(o.amount)}
+                  </span>
+                  {o.status !== "billed" && (
+                    <span className="text-xs text-destructive tabular-nums">
+                      {formatCurrency(o.pendingAmount)} pending
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <ReminderControl
+                    companyGuid={companyGuid}
+                    kind="order"
+                    targetId={o.tallyGuid}
+                    targetLabel={`Order ${o.voucherNumber} · ${o.partyName}`}
+                    reminder={reminders[`order:${o.tallyGuid}`]}
+                  />
+                  {o.bills.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-xs text-muted-foreground"
+                      onClick={() => setExpanded(isOpen ? null : o.tallyGuid)}
+                    >
+                      {isOpen ? "Hide bills" : `Bills (${o.bills.length})`}
+                    </Button>
+                  )}
+                </div>
+                {isOpen && <BillLines bills={o.bills} />}
+              </Card>
+            );
+          })
+        )}
+      </div>
+
+      {/* ---- Desktop layout: table ---- */}
+      <Card className="hidden p-0 overflow-hidden md:block">
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -266,7 +406,7 @@ export function OrdersView({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {shown.length === 0 ? (
+              {pageRows.length === 0 ? (
                 <TableRow>
                   <TableCell
                     colSpan={8}
@@ -274,11 +414,11 @@ export function OrdersView({
                   >
                     {orders.length === 0
                       ? "No sales orders synced yet."
-                      : "No orders match this filter."}
+                      : "No orders match."}
                   </TableCell>
                 </TableRow>
               ) : (
-                shown.map((o) => {
+                pageRows.map((o) => {
                   const badge = STATUS_BADGE[o.status];
                   const isOpen = expanded === o.tallyGuid;
                   return (
@@ -312,7 +452,9 @@ export function OrdersView({
                           {formatCurrency(o.amount)}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {o.status === "billed" ? "—" : formatCurrency(o.pendingAmount)}
+                          {o.status === "billed"
+                            ? "—"
+                            : formatCurrency(o.pendingAmount)}
                         </TableCell>
                         <TableCell>
                           <Badge variant={badge.variant}>{badge.label}</Badge>
@@ -331,24 +473,7 @@ export function OrdersView({
                         <TableRow className="bg-muted/40">
                           <TableCell />
                           <TableCell colSpan={7} className="py-2">
-                            <div className="text-xs text-muted-foreground space-y-1">
-                              {o.bills.map((b, i) => (
-                                <div key={i} className="flex flex-wrap gap-x-3">
-                                  <span className="font-medium text-foreground">
-                                    Bill {b.voucherNumber || "—"}
-                                  </span>
-                                  <span>{formatDate(b.date)}</span>
-                                  <span className="tabular-nums">
-                                    {formatCurrency(b.amount)}
-                                  </span>
-                                  <span>
-                                    {b.matchedBy === "reference"
-                                      ? "linked in Tally"
-                                      : "matched by party + amount"}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
+                            <BillLines bills={o.bills} />
                           </TableCell>
                         </TableRow>
                       )}
@@ -360,6 +485,36 @@ export function OrdersView({
           </Table>
         </div>
       </Card>
+
+      {/* Pagination */}
+      {shown.length > PAGE_SIZE && (
+        <div className="flex items-center justify-between no-print">
+          <span className="text-sm text-muted-foreground">
+            {(safePage - 1) * PAGE_SIZE + 1}–
+            {Math.min(safePage * PAGE_SIZE, shown.length)} of {shown.length}
+          </span>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setPage(safePage - 1)}
+            >
+              <ChevronLeft className="size-4" />
+              Prev
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage(safePage + 1)}
+            >
+              Next
+              <ChevronRight className="size-4" />
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
