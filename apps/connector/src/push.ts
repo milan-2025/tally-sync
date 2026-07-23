@@ -30,6 +30,15 @@ export async function pushBatch(
     entityType: EntityType;
     records: LedgerDTO[] | VoucherDTO[] | GroupDTO[];
     maxAlterId: number;
+    /**
+     * Ledger pushes on a full backfill: the date Tally's opening balances are
+     * stated as at (start of its loaded period). MUST be forwarded — the server's
+     * opening-basis guard and P&L reconciliation window (`closingFrom`) both key
+     * off it. It was silently dropped here once (sync.ts passed it via an object
+     * spread, which excess-property checks don't cover), which disabled that whole
+     * protection chain and let a narrowed Tally period corrupt reconciliation.
+     */
+    openingAsOf?: string;
   }
 ): Promise<IngestResponse> {
   const payload: PushPayload = {
@@ -39,6 +48,7 @@ export async function pushBatch(
     entityType: args.entityType,
     records: args.records,
     maxAlterId: args.maxAlterId,
+    ...(args.openingAsOf ? { openingAsOf: args.openingAsOf } : {}),
   };
 
   const url = `${cfg.apiBaseUrl.replace(/\/$/, "")}/api/ingest`;
