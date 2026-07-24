@@ -4,8 +4,9 @@ import { can } from "@/lib/permissions";
 import { getActiveCompany } from "@/lib/repo/companies";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { DownloadCloud, ShieldAlert, Database } from "lucide-react";
+import { DownloadCloud, ShieldAlert, Database, UploadCloud } from "lucide-react";
 import Link from "next/link";
+import { RestoreToTally } from "@/components/backup/restore-to-tally";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +68,37 @@ export default async function BackupPage() {
                 </Link>
               </Button>
             </CardFooter>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <UploadCloud className="size-5" />
+                Back up to Tally
+              </CardTitle>
+              <CardDescription>
+                Recreate every synced ledger and voucher for <strong>{active.companyName}</strong>{" "}
+                inside Tally through the connector — for restoring into a fresh Tally
+                install after data loss.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-4">
+                <div className="flex gap-3">
+                  <ShieldAlert className="size-5 shrink-0 text-amber-600 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-amber-800 dark:text-amber-500">
+                      Run against an empty company
+                    </p>
+                    <p className="text-xs text-amber-700/80 dark:text-amber-500/80">
+                      Vouchers are created fresh (Tally assigns new numbers). Running this
+                      into a company that already has these vouchers will duplicate them.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <RestoreToTally companyName={active.companyName} />
+            </CardContent>
           </Card>
         </div>
       )}

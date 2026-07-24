@@ -429,6 +429,24 @@ export async function computeLedgerBalance(
   return o.opening + (agg[0]?.total ?? 0);
 }
 
+/**
+ * Per-ledger opening balance re-based to the START OF THE VOUCHER HISTORY WE HOLD
+ * (`name → opening`, Dr-positive). This is the opening to seed a ledger with when
+ * replaying our full voucher set back into Tally: `opening + Σ(all our entries)`
+ * then reproduces Tally's original closing balance exactly (when the book
+ * reconciles), instead of double-counting a financial-year-anchored opening.
+ */
+export async function getEffectiveOpenings(
+  tenantId: string,
+  companyGuid: string
+): Promise<Map<string, number>> {
+  await connectToDatabase();
+  const openings = await effectiveOpenings(oid(tenantId), companyGuid);
+  const out = new Map<string, number>();
+  for (const l of openings.values()) out.set(l.name, l.opening);
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Reconciliation — the correctness gate
 // ---------------------------------------------------------------------------
