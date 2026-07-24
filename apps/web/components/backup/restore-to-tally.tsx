@@ -18,14 +18,6 @@ export function RestoreToTally({ companyName }: { companyName: string }) {
   const [error, setError] = useState<string | null>(null);
 
   async function run() {
-    const ok = window.confirm(
-      `This recreates ALL synced masters and vouchers in the Tally company ` +
-        `"${companyName}" through the connector.\n\n` +
-        `Run it only against an EMPTY / freshly-created company — otherwise you'll ` +
-        `get duplicate vouchers.\n\nContinue?`
-    );
-    if (!ok) return;
-
     setStatus("running");
     setError(null);
     setResult(null);

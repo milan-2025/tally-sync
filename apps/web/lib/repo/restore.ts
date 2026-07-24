@@ -95,22 +95,6 @@ export async function enqueueRestoreToTally(
   const company = await TallyCompany.findOne({ orgId, companyGuid }).lean();
   if (!company) return { ok: false, error: "Unknown company" };
 
-  // Don't stack a restore on top of unfinished writes: that risks duplicates and
-  // vouchers landing before their ledgers. Make the user clear the queue first.
-  const pending = await WriteCommand.countDocuments({
-    orgId,
-    companyGuid,
-    status: "pending",
-  });
-  if (pending > 0) {
-    return {
-      ok: false,
-      error:
-        `There are ${pending} write(s) still pending for this company. ` +
-        `Wait for the connector to finish them, then start the backup again.`,
-    };
-  }
-
   const [ledgers, classifier, openings, vDocs, recon] = await Promise.all([
     Ledger.find({ orgId, companyGuid }).select("name parent pan").lean(),
     loadGroupClassifier(tenantId, companyGuid),
