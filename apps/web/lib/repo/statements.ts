@@ -277,6 +277,96 @@ export async function voucherReport(
 }
 
 // ---------------------------------------------------------------------------
+// Day Book — chronological listing of every voucher with its full Dr/Cr lines,
+// for recreating entries (e.g. re-keying into a fresh Tally after data loss).
+// Raw postings, NOT derived balances, so it needs no reconciliation gate and
+// works on any book. Optional/Cancelled vouchers are voids and are excluded (they
+// post nothing and must not be recreated) — but counted so the UI can say so.
+// ---------------------------------------------------------------------------
+
+export interface DayBookLine {
+  ledgerName: string;
+  debit: number; // 0 when this line is a credit
+  credit: number; // 0 when this line is a debit
+}
+
+export interface DayBookVoucher {
+  voucherType: string;
+  voucherNumber: string;
+  partyName: string;
+  narration: string;
+  lines: DayBookLine[];
+  amount: number; // total of the debit side
+}
+
+export interface DayBookDay {
+  date: string; // yyyy-mm-dd (UTC)
+  vouchers: DayBookVoucher[];
+}
+
+export async function getDayBook(
+  tenantId: string,
+  companyGuid: string,
+  period?: { start?: Date; end?: Date }
+): Promise<{ days: DayBookDay[]; voucherCount: number; excludedCount: number }> {
+  await connectToDatabase();
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  const filter: Record<string, unknown> = { orgId: oid(tenantId), companyGuid };
+  if (period?.start || period?.end) {
+    const d: Record<string, Date> = {};
+    if (period.start) d.$gte = period.start;
+    if (period.end) d.$lte = period.end;
+    filter.date = d;
+  }
+
+  const docs = await Voucher.find(filter)
+    .select("date voucherType voucherNumber partyName narration entries isOptional isCancelled")
+    .sort({ date: 1, voucherNumber: 1 })
+    .lean();
+
+  const byDay = new Map<string, DayBookVoucher[]>();
+  let voucherCount = 0;
+  let excludedCount = 0;
+
+  for (const v of docs) {
+    if (v.isOptional || v.isCancelled) {
+      excludedCount++;
+      continue;
+    }
+    const lines: DayBookLine[] = (v.entries || [])
+      .filter((e) => e.ledgerName && Math.abs(e.amount) >= 0.005)
+      .map((e) => ({
+        ledgerName: e.ledgerName,
+        debit: e.amount >= 0 ? round2(e.amount) : 0,
+        credit: e.amount < 0 ? round2(-e.amount) : 0,
+      }))
+      // Debits first, then credits — the shape an accountant re-keys from.
+      .sort((a, b) => b.debit - b.credit - (a.debit - a.credit));
+    if (lines.length === 0) continue;
+
+    const day = new Date(v.date).toISOString().slice(0, 10);
+    const arr = byDay.get(day) ?? [];
+    arr.push({
+      voucherType: v.voucherType || "Journal",
+      voucherNumber: v.voucherNumber || "",
+      partyName: v.partyName || "",
+      narration: v.narration || "",
+      lines,
+      amount: lines.reduce((s, l) => s + l.debit, 0),
+    });
+    byDay.set(day, arr);
+    voucherCount++;
+  }
+
+  const days: DayBookDay[] = [...byDay.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, vouchers]) => ({ date, vouchers }));
+
+  return { days, voucherCount, excludedCount };
+}
+
+// ---------------------------------------------------------------------------
 // Phase A: Chronological Books & Statements
 // ---------------------------------------------------------------------------
 

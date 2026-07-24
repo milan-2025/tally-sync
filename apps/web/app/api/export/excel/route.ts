@@ -9,6 +9,7 @@ import {
   gstReport,
   profitAndLoss,
   trialBalance,
+  getDayBook,
 } from "@/lib/repo/statements";
 
 export async function GET(req: NextRequest) {
@@ -123,6 +124,34 @@ export async function GET(req: NextRequest) {
           data.push([g.name, g.debit || "", g.credit || "", g.closingBalance]);
         });
         data.push(["Total", tb.totalDr, tb.totalCr, ""]);
+        break;
+      }
+      case "day-book": {
+        const from = searchParams.get("from") || undefined;
+        const to = searchParams.get("to") || undefined;
+        const { days } = await getDayBook(tenant.orgId, active.companyGuid, {
+          start: from ? new Date(`${from}T00:00:00.000Z`) : undefined,
+          end: to ? new Date(`${to}T23:59:59.999Z`) : undefined,
+        });
+        sheetName = "Day Book";
+        // Columns match the /import template so this sheet is re-importable, and the
+        // voucher meta repeats on every line so each row is self-describing.
+        data.push(["Date", "Voucher Type", "Voucher No", "Ledger", "Debit", "Credit", "Narration"]);
+        for (const day of days) {
+          for (const v of day.vouchers) {
+            for (const l of v.lines) {
+              data.push([
+                day.date,
+                v.voucherType,
+                v.voucherNumber,
+                l.ledgerName,
+                l.debit || "",
+                l.credit || "",
+                v.narration,
+              ]);
+            }
+          }
+        }
         break;
       }
       default:

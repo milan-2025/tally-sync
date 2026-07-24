@@ -7,6 +7,7 @@ import {
   Tag,
   ReceiptText,
   Wallet,
+  CalendarDays,
   ChevronRight,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -21,6 +22,7 @@ const REPORTS = [
   { href: "/reports/outstandings", label: "Outstanding Report", desc: "Customer & vendor balances", icon: Wallet },
   { href: "/reports/cash-book", label: "Cash Book", desc: "Chronological cash transactions", icon: Wallet },
   { href: "/reports/bank-book", label: "Bank Book", desc: "Chronological bank transactions", icon: Landmark },
+  { href: "/reports/day-book", label: "Day Book", desc: "Every voucher day-wise with Dr/Cr — for recreating entries", icon: CalendarDays },
   { href: "/reports/ledger-statement", label: "Ledger Statement", desc: "Drill-down statement by ledger", icon: ReceiptText },
   { href: "/reports/gst", label: "GST Report", desc: "Input vs Output tax summary", icon: Scale },
   { href: "/reports/gstr1", label: "GSTR-1", desc: "Outward supplies (B2B & B2C)", icon: Scale },
